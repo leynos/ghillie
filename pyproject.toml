@@ -36,7 +36,7 @@ dev = [
     "hecate @ git+https://github.com/leynos/hecate@46f8c8798e7a80a3a1ab5a13c2a000a4423ffc12",
     "hypothesis>=6.156.6,<7",
     "pytest",
-    "pytest-bdd",
+    "pytest-bdd>=9.0.1",
     "pytest-asyncio",
     "pytest-xdist",
     "syrupy>=5.5.3,<6",
