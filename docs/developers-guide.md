@@ -700,17 +700,11 @@ Only the Makeutil-dependent parser contract tests skip in isolated runs where
 Makeutil has not been provisioned, such as mutmut; the copied Makefile,
 workflow, and ignore-file contracts still run. Ordinary `make test` retains its
 hard Makeutil prerequisite, and CI and coverage install the pinned binary.
-Before running the full suite locally, install the same pinned toolchain and
-revision used in CI:
-
-```bash
-rustup toolchain install nightly-2026-05-28 --profile minimal
-RUSTFLAGS="-Zpolonius=next" cargo +nightly-2026-05-28 install \
-  --git https://github.com/leynos/makeutil \
-  --rev 29fc5a1634ffbaa18a773eed9dff1b2838a45d9c \
-  --locked --force makeutil
-make test
-```
+Before running the full suite locally, install the released parser: download the
+`makeutil` 0.1.2 archive for your platform from
+<https://github.com/leynos/makeutil/releases/tag/v0.1.2> and put the binary on
+`PATH`. CI installs the same version with the shared `install-makeutil` action
+and never compiles it. Then run `make test`.
 
 ## Code style and type handling
 
