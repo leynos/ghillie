@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import shlex
 import shutil
 import string
@@ -29,8 +30,6 @@ from hypothesis import strategies as st
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 _MAKEUTIL_COMMAND: typ.Final = ("makeutil", "parse", "Makefile")
-_MAKEUTIL_REVISION: typ.Final = "29fc5a1634ffbaa18a773eed9dff1b2838a45d9c"
-_MAKEUTIL_TOOLCHAIN: typ.Final = "nightly-2026-05-28"
 _SKYLOS_VERSION_TOKENS: typ.Final = ("4.33.2",)
 _SKYLOS_PRODUCTION_TARGET_TOKENS: typ.Final = ("ghillie",)
 _SKYLOS_EXCLUDE_FOLDER_TOKENS: typ.Final = ("tests",)
@@ -98,24 +97,9 @@ _SHELL_ARGUMENT_TEXT: typ.Final = st.builds(
     ),
     st.text(alphabet=" \t", max_size=4),
 )
-_MAKEUTIL_INSTALL_TOKENS: typ.Final = (
-    "rustup",
-    "toolchain",
-    "install",
-    "${MAKEUTIL_TOOLCHAIN}",
-    "--profile",
-    "minimal",
-    "RUSTFLAGS=-Zpolonius=next",
-    "cargo",
-    "+${MAKEUTIL_TOOLCHAIN}",
-    "install",
-    "--git",
-    "https://github.com/leynos/makeutil",
-    "--rev",
-    "${MAKEUTIL_REVISION}",
-    "--locked",
-    "--force",
-    "makeutil",
+_MAKEUTIL_VERSION: typ.Final = "0.1.2"
+_MAKEUTIL_ACTION: typ.Final = re.compile(
+    r"^leynos/shared-actions/\.github/actions/install-makeutil@[0-9a-f]{40}$"
 )
 _MUTMUT_REQUIRED_COPY_PATHS: typ.Final = frozenset(
     {"Makefile", ".github/workflows/", ".gitignore"}
@@ -369,14 +353,17 @@ def _true_executable() -> str:
     return executable
 
 
-def _assert_makeutil_installation(command: object, *, contract: str) -> None:
-    """Assert that `command` installs the pinned Makeutil parser."""
-    assert isinstance(command, str), (
-        f"{contract} must provide a Makeutil installation shell command"
+def _assert_makeutil_installation(step: dict[str, object], *, contract: str) -> None:
+    """Assert that `step` installs the released Makeutil parser, not a build."""
+    uses = step.get("uses")
+    assert isinstance(uses, str), f"{contract} must use the install-makeutil action"
+    assert _MAKEUTIL_ACTION.match(uses), (
+        f"{contract} must use install-makeutil pinned to a full commit"
     )
-    assert (
-        tuple(shlex.split(command.replace("\\\n", ""))) == _MAKEUTIL_INSTALL_TOKENS
-    ), f"{contract} must pin the Makeutil installation command"
+    inputs = _mapping(step.get("with"), subject=f"{contract} inputs")
+    assert inputs.get("version") == _MAKEUTIL_VERSION, (
+        f"{contract} must pin Makeutil {_MAKEUTIL_VERSION}"
+    )
 
 
 def test_lint_recipe_runs_the_production_dead_code_gate() -> None:
@@ -600,21 +587,11 @@ def test_ci_installs_pinned_makeutil_for_each_full_suite_job() -> None:
         (".github/workflows/ci.yml", "lint-test"),
         (".github/workflows/coverage-main.yml", "coverage-upload"),
     ):
-        job = _workflow_job(workflow_path, job_name)
-        environment = _mapping(
-            job.get("env"), subject=f"{workflow_path} Makeutil environment"
-        )
-        assert environment.get("MAKEUTIL_REVISION") == _MAKEUTIL_REVISION, (
-            f"{workflow_path} Makeutil revision contract must stay pinned"
-        )
-        assert environment.get("MAKEUTIL_TOOLCHAIN") == _MAKEUTIL_TOOLCHAIN, (
-            f"{workflow_path} Makeutil toolchain contract must stay pinned"
-        )
         parser_step = _sole_workflow_step(
             job_name, "Install Makefile parser", workflow_path=workflow_path
         )
         _assert_makeutil_installation(
-            parser_step.get("run"),
+            parser_step,
             contract=f"{workflow_path} Makeutil-install contract",
         )
 
