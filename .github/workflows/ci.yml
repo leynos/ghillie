@@ -49,7 +49,7 @@ jobs:
           uv tool install "mbake==${MBAKE_VERSION}"
 
       - name: Install Makefile parser
-        uses: leynos/shared-actions/.github/actions/install-makeutil@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-makeutil@06b5c81a305c65aa657138311801fecd5940bd5e
         with:
           version: '0.1.2'
 
@@ -62,7 +62,7 @@ jobs:
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@06b5c81a305c65aa657138311801fecd5940bd5e
         with:
           version: "0.6.1"
 
@@ -83,7 +83,7 @@ jobs:
         run: make spelling
 
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@06b5c81a305c65aa657138311801fecd5940bd5e
       - name: Run architecture, dead-code, and lint checks
         run: make lint
 
@@ -97,7 +97,7 @@ jobs:
       # the report is compared, not published.
       - name: Generate coverage
         if: github.event_name == 'pull_request'
-        uses: leynos/shared-actions/.github/actions/generate-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/generate-coverage@06b5c81a305c65aa657138311801fecd5940bd5e
         with:
           language: python
           python-source: ./ghillie
