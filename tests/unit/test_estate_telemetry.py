@@ -51,6 +51,15 @@ async def test_estate_import_and_sync_export_bounded_signals(
 ) -> None:
     """Follow an HTTP upload into the catalogue and both sync phases."""
     reader, exporter = signals
+    await _exercise_estate_api(session_factory)
+    _assert_storage_spans(exporter)
+    _assert_bounded_metrics(reader)
+
+
+async def _exercise_estate_api(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Exercise all five HTTP endpoints with private input values."""
     app = create_app(
         AppDependencies(estate_service=build_estate_service(session_factory))
     )
@@ -73,6 +82,10 @@ async def test_estate_import_and_sync_export_bounded_signals(
             "/repositories/org/alpha/ingestion", json={"ingestion_enabled": False}
         )
         assert response.status_code == 200, response.text
+
+
+def _assert_storage_spans(exporter: InMemorySpanExporter) -> None:
+    """Check that parsing, persistence and both sync phases are observable."""
     spans = exporter.get_finished_spans()
     assert {span.name for span in spans} >= {
         "estate.parse_catalogue",
@@ -85,6 +98,10 @@ async def test_estate_import_and_sync_export_bounded_signals(
         "registry.catalogue",
         "registry.silver",
     }
+
+
+def _assert_bounded_metrics(reader: InMemoryMetricReader) -> None:
+    """Check labels and counts for the five requests and three mutations."""
     data = reader.get_metrics_data()
     assert data is not None
     points = {
