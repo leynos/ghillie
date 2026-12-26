@@ -395,8 +395,10 @@ takes the driven `EstateCatalogue` and `EstateRegistry` ports from
 importer construction and catalogue queries, while the registry adapter owns
 calls to the registry service. Both route storage work through
 `ghillie/estate/persistence.py`, which classifies failures into the estate
-error vocabulary. This keeps the HTTP and CLI layers from importing catalogue,
-registry, or SQLAlchemy exceptions.
+error vocabulary. The HTTP and CLI layers handle these estate errors without
+importing storage exceptions. Before dispatch, the HTTP decoder catches
+`CatalogueValidationError` from the catalogue parser and translates it into
+`CatalogueRejectedError`.
 
 ### Service responsibilities
 
@@ -588,8 +590,9 @@ Hecate enforces the declared import direction through `[tool.hecate]` in
 The estate service and its composition use four groups:
 
 - `ghillie.estate.errors`, `ghillie.estate.models`, `ghillie.estate.ports`,
-  and `ghillie.estate.collaborators` are `domain_ports`; that group may import
-  only `domain_ports`.
+  `ghillie.estate.collaborators`, `ghillie.catalogue.models`, and
+  `ghillie.catalogue.import_result` belong to `domain_ports`. That group may
+  import only `domain_ports`.
 - `ghillie.estate.persistence`, `ghillie.estate.adapters`, and
   `ghillie.catalogue.queries` are `outbound_adapter` modules, the group allowed
   to import `application`, `domain_ports`, and other `outbound_adapter`

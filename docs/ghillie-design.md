@@ -1035,17 +1035,17 @@ settles the platform.
 
 #### Catalogue-import request value
 
-The port method is
-`import_catalogue(estate_key, request: CatalogueImportRequest)` rather than a
-five-argument signature. The four request fields travel together from the HTTP
-resource into the service, so grouping them removes a data clump and keeps the
-driven port inside the repository's parameter limits without a suppression. The
-frozen, slotted dataclass lives in `ghillie.estate.models`, so the port stays
-free of transport types. The API layer constructs it from the decoded body and
-the `dry_run` query flag. The HTTP adapter parses `catalogue_yaml` off the
-event loop before dispatch. The request carries the decoded `Catalogue` through
-the port. The service resolves the estate name under the estate lock and the
-catalogue adapter builds the importer.
+The port method `import_catalogue(estate_key, request: CatalogueImportRequest)`
+groups five fields in the request. The decoded catalogue, commit SHA, optional
+estate name, dry-run flag, and optional decode interval travel together from
+the HTTP resource to the service. Grouping them keeps the signature within the
+repository's parameter limits without a suppression. The frozen, slotted
+dataclass lives in `ghillie.estate.models`, so the port stays free of transport
+types. The API layer constructs it from the decoded body and the `dry_run`
+query flag. The HTTP adapter parses `catalogue_yaml` off the event loop before
+dispatch. The request carries the decoded `Catalogue` through the port. The
+service resolves the estate name under the estate lock and the catalogue
+adapter builds the importer.
 
 **Affected modules:** `ghillie/estate/models.py`, `ghillie/estate/ports.py`,
 `ghillie/estate/service.py`, and `ghillie/api/estate/resources.py`.

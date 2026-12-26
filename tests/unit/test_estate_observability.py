@@ -85,7 +85,7 @@ def test_elapsed_seconds_uses_the_recorder_clock() -> None:
     clock.advance(0.25)
 
     assert recorder.elapsed_seconds(mutation) == 0.25, (
-        "elapsed interval must use the recorder's own clock"
+        "expected 0.25 seconds on the recorder's own clock"
     )
 
 

@@ -18,6 +18,7 @@ from ghillie.estate.errors import CatalogueRejectedError, InvalidEstateKeyError
 from ghillie.estate.models import EstateRow
 from ghillie.estate.observability import MutationOutcome, MutationRecorder
 from ghillie.estate.service import EstateManagementService
+from tests.helpers.femtologging_capture import capture_femto_logs
 from tests.unit.estate_test_helpers import catalogue_document
 
 
@@ -81,21 +82,24 @@ async def test_decode_failure_records_one_terminal_outcome(
         )
         await service.import_catalogue(estate_key, request)
 
-    with (
-        mock.patch.object(recorder, "record_mutation") as recorded,
-        pytest.raises(expected_error),
-    ):
-        await decode_then_dispatch()
+    with capture_femto_logs("ghillie.estate.observability") as logs:
+        with pytest.raises(expected_error):
+            await decode_then_dispatch()
+        logs.wait_for_timeout()
     service.import_catalogue.assert_not_awaited()
-    assert recorded.call_count == 1, "one failed decode needs one terminal record"
-    assert recorded.call_args.args[0].operation == "estate.import", (
-        "the D21 record should name catalogue import"
+    lines = [
+        record.message for record in logs.records if "estate.import" in record.message
+    ]
+    assert len(lines) == 1, "one failed decode needs one terminal D21 record"
+    assert lines[0].startswith("estate.import "), (
+        "the record should name catalogue import"
     )
-    outcome = recorded.call_args.kwargs["outcome"]
     expected = (
         MutationOutcome.CANCELLED if failure == "cancelled" else MutationOutcome.FAILED
     )
-    assert outcome is expected, "the terminal outcome should describe the exit"
+    assert f"outcome={expected.value}" in lines[0], (
+        "the emitted D21 outcome should describe the decode exit"
+    )
     assert len(parser_calls) == (0 if failure == "key" else 1), (
         "invalid keys must fail before parser dispatch"
     )
@@ -143,11 +147,14 @@ async def test_import_duration_adds_independent_clock_intervals(
             lambda _: parse_catalogue_text(catalogue_document()),
         ),
     )
-    with mock.patch.object(service_recorder, "record_mutation") as recorded:
+    with capture_femto_logs("ghillie.estate.observability") as logs:
         await service.import_catalogue("demo", request)
-    assert recorded.call_count == 1, "one import needs one terminal record"
-    record = recorded.call_args.args[0]
-    elapsed = service_recorder.elapsed_seconds(record)
-    assert elapsed == pytest.approx(decode_interval + service_interval), (
-        "decode and service intervals should add across independent clocks"
+        logs.wait_for_timeout()
+    lines = [
+        record.message for record in logs.records if "estate.import" in record.message
+    ]
+    assert len(lines) == 1, "one import needs one terminal D21 record"
+    expected_duration_ms = (decode_interval + service_interval) * 1000
+    assert f"duration_ms={expected_duration_ms:.1f}" in lines[0], (
+        "the emitted duration should add independent decode and service intervals"
     )

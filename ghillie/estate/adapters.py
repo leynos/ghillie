@@ -25,9 +25,9 @@ class CatalogueAdapter:
 
     Parameters
     ----------
-    sessions:
+    sessions
         Factory for catalogue reads and import transactions.
-    importer_factory:
+    importer_factory
         Construct an importer for the estate named by each request.
 
     """
@@ -40,9 +40,9 @@ class CatalogueAdapter:
 
         Parameters
         ----------
-        limit:
+        limit
             Maximum number of rows to return.
-        offset:
+        offset
             Number of ordered rows to skip.
 
         Returns
@@ -63,7 +63,7 @@ class CatalogueAdapter:
 
         Parameters
         ----------
-        estate_key:
+        estate_key
             Estate key to look up.
 
         Returns
@@ -90,11 +90,11 @@ class CatalogueAdapter:
 
         Parameters
         ----------
-        estate_key:
+        estate_key
             Estate whose catalogue to reconcile.
-        request:
+        request
             Parsed catalogue, source revision and dry-run flag.
-        estate_name:
+        estate_name
             Resolved display name, or None to use the importer's default.
 
         Returns
@@ -127,7 +127,7 @@ class RegistryAdapter:
 
     Parameters
     ----------
-    registry:
+    registry
         Service that projects catalogue repositories into Silver and
         manages their ingestion state.
 
@@ -140,9 +140,9 @@ class RegistryAdapter:
 
         Parameters
         ----------
-        estate_key:
+        estate_key
             Key of the estate whose repositories should be synchronized.
-        dry_run:
+        dry_run
             When true, report the counts without persisting them.
 
         Returns
@@ -157,7 +157,9 @@ class RegistryAdapter:
         EstateConflictError
             If a uniqueness constraint rejects the projection.
         RegistrySyncFailedError
-            If a failure is neither a conflict nor a storage outage.
+            If the registry reports another sync error, or if an unwrapped
+            SQLAlchemy error other than an integrity error reaches the
+            adapter. Unrecognized exceptions propagate unchanged.
         StorageUnavailableError
             If the registry wraps a connection-level outage.
 
@@ -173,9 +175,9 @@ class RegistryAdapter:
 
         Parameters
         ----------
-        estate_id:
+        estate_id
             Database identifier of the estate.
-        query:
+        query
             Ingestion filter and the page size and offset to read.
 
         Returns
@@ -196,11 +198,11 @@ class RegistryAdapter:
 
         Parameters
         ----------
-        owner:
+        owner
             Repository owner.
-        name:
+        name
             Repository name.
-        enabled:
+        enabled
             Desired ingestion state.
 
         Returns
