@@ -349,11 +349,11 @@ name = "application"
 prefixes = [
     "ghillie.bronze.errors",
     "ghillie.bronze.services",
-    "ghillie.catalogue.importer",
+    "ghillie.catalogue.import_service",
+    "ghillie.catalogue.reconciliation",
     "ghillie.catalogue.loader",
     "ghillie.catalogue.schema",
     "ghillie.catalogue.validation",
-    "ghillie.catalogue.watch",
     "ghillie.evidence.classification",
     "ghillie.evidence.event_targets",
     "ghillie.estate",  # generic — domain_ports leaf prefixes must precede this
@@ -394,6 +394,8 @@ name = "inbound_adapter"
 # ghillie.api.factory above this generic ghillie.api adapter prefix.
 prefixes = [
     "ghillie.api",  # generic — ghillie.api.app and ghillie.api.factory must remain above this
+    "ghillie.catalogue.import_actor",
+    "ghillie.catalogue.watch",
     "ghillie.catalogue.cli",
     "ghillie.cli",
 ]
@@ -409,8 +411,9 @@ allowed = [
 [[tool.hecate.groups]]
 name = "package_facade"
 # Package facades re-export mixed boundary objects. Keep this group after all
-# leaf-module groups so it catches only ghillie.status and ghillie.reporting.
+# leaf-module groups to retain more specific matches.
 prefixes = [
+    "ghillie.catalogue.importer",
     "ghillie.reporting",  # generic — all ghillie.reporting.* leaf entries must precede this
     "ghillie.status",  # generic — all ghillie.status.* leaf entries must precede this
 ]

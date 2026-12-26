@@ -56,9 +56,9 @@ from ghillie.estate.observability import (
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from ghillie.catalogue.importer import CatalogueImportResult
     from ghillie.catalogue.models import Catalogue
     from ghillie.catalogue.queries import EstateRow
+    from ghillie.catalogue.reconciliation import CatalogueImportResult
     from ghillie.registry.models import SyncResult
     from ghillie.registry.service import RepositoryRegistryService
 
