@@ -254,6 +254,24 @@ projects:
     assert branch == "develop"
 
 
+async def _assert_retained_dependency(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Check the surviving rows and the direction and kind of the updated edge."""
+    async with session_factory() as session:
+        projects = await session.scalars(select(ProjectRecord.key))
+        assert projects.all() == ["alpha"]
+        rows = await session.scalars(select(ComponentRecord))
+        components = {row.key: row.id for row in rows}
+        assert components.keys() == {"alpha-api", "alpha-worker"}
+        edges = await session.scalars(select(ComponentEdgeRecord))
+        edge = edges.one()
+        assert edge.from_component_id == components["alpha-api"]
+        assert edge.to_component_id == components["alpha-worker"]
+        assert edge.relationship_type == "depends_on"
+        assert edge.kind == "dev"
+
+
 def test_importer_prunes_project_and_edge(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
@@ -312,6 +330,7 @@ projects:
     assert second.edges_updated == 1
     assert second.edges_deleted == 1
     assert _count_rows(session_factory) == (1, 2, 1, 0)
+    asyncio.run(_assert_retained_dependency(session_factory))
 
 
 def _make_noise_catalogue_yaml(
@@ -679,7 +698,7 @@ async def test_repeat_import_does_not_load_project_components(
         """Observe relationship paths without depending on SQL spelling."""
         if state.is_relationship_load:
             loads.append(str(state.loader_strategy_path))
-        if state.is_select:
+        elif state.is_select:
             selects.append(" ".join(str(state.statement).lower().split()))
 
     event.listen(Session, "do_orm_execute", record_load)
