@@ -33,7 +33,7 @@ CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
 # One pinned ruff for every gate. An unpinned `uv tool install ruff` in CI is
 # what turned main red: it followed upstream into a release that formats Python
 # inside Markdown fences, against a tree formatted by an older one.
-RUFF_VERSION ?= 0.15.21
+RUFF_VERSION ?= 0.16.6
 RUFF = $(UV_ENV) uv tool run ruff@$(RUFF_VERSION)
 
 # Interrogate scans each target recursively, subject to its default exclusions
