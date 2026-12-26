@@ -16,6 +16,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from ghillie import telemetry
 from ghillie.api.app import AppDependencies, create_app
 from ghillie.api.factory import build_estate_service
+from ghillie.estate.errors import StorageUnavailableError
+from ghillie.estate.ports import EstateManagement
 from ghillie.registry import sync as sync_module
 from ghillie.registry.errors import RegistrySyncError
 from ghillie.registry.sync import SyncOptions, sync_from_catalogue
@@ -123,8 +125,28 @@ def _assert_bounded_metrics(reader: InMemoryMetricReader) -> None:
         "ghillie.registry.sync.duration",
         "ghillie.registry.repositories",
     }
-    assert len(points["ghillie.estate.http.count"]) == 5
-    assert len(points["ghillie.estate.mutation.count"]) == 3
+    _assert_estate_series(
+        reader,
+        "http",
+        [
+            {"operation": op, "outcome": "succeeded", "status_class": "2xx"}
+            for op in (
+                "list_estates",
+                "import_catalogue",
+                "sync_registry",
+                "list_repositories",
+                "set_ingestion",
+            )
+        ],
+    )
+    _assert_estate_series(
+        reader,
+        "mutation",
+        [
+            {"operation": op, "outcome": "succeeded"}
+            for op in ("estate.import", "estate.registry-sync", "estate.set-ingestion")
+        ],
+    )
     for series in points.values():
         for point in series:
             assert "private-" not in str(point.attributes)
@@ -132,6 +154,57 @@ def _assert_bounded_metrics(reader: InMemoryMetricReader) -> None:
         (point.attributes or {})["transition"]
         for point in points["ghillie.registry.repositories"]
     } == {"created", "updated", "deactivated", "conflicted", "left_disabled"}
+
+
+def _assert_estate_series(
+    reader: InMemoryMetricReader, scope: str, expected: list[dict[str, str]]
+) -> None:
+    """Match each count and duration to exactly one expected request."""
+    prefix = f"ghillie.estate.{scope}"
+    counts = _points(reader, f"{prefix}.count")
+    timings = _points(reader, f"{prefix}.duration")
+    assert len(counts) == len(timings) == len(expected)
+    for labels in expected:
+        [counter] = [point for point in counts if point.attributes == labels]
+        [duration] = [point for point in timings if point.attributes == labels]
+        assert counter.value == duration.count == 1
+        assert duration.sum >= 0
+
+
+@pytest.mark.asyncio
+async def test_estate_metrics_distinguish_rejection_and_storage_failure(
+    signals: tuple[InMemoryMetricReader, InMemorySpanExporter],
+) -> None:
+    """A rejected upload fails the mutation before the service is invoked."""
+    reader, _ = signals
+    service = mock.create_autospec(EstateManagement, instance=True)
+    service.list_estates.side_effect = StorageUnavailableError("private-reason")
+    app = create_app(AppDependencies(estate_service=service))
+    transport = httpx.ASGITransport(app=typ.cast("typ.Any", app))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        rejected = await client.post(
+            "/estates/private-key/catalogue-import",
+            json={"catalogue_yaml": "projects: [", "commit_sha": "private-revision"},
+        )
+        assert rejected.status_code == 422
+        service.import_catalogue.assert_not_awaited()
+        failed = await client.get("/estates")
+        assert failed.status_code == 503
+    _assert_estate_series(
+        reader,
+        "http",
+        [
+            {
+                "operation": "import_catalogue",
+                "outcome": "rejected",
+                "status_class": "4xx",
+            },
+            {"operation": "list_estates", "outcome": "failed", "status_class": "5xx"},
+        ],
+    )
+    _assert_estate_series(
+        reader, "mutation", [{"operation": "estate.import", "outcome": "failed"}]
+    )
 
 
 def _points(reader: InMemoryMetricReader, name: str) -> list[typ.Any]:
