@@ -1362,3 +1362,24 @@ change what the lint reports). CI installs the same pinned versions with the
 `install-yaml-lint` action of `leynos/shared-actions` before it runs
 `make lint`. The `YAMLLINT` and `ACTIONLINT` variables name the commands when
 they are not on `PATH`.
+
+## Validate GitHub ingestion with Simulacat
+
+The final steps of [CI](../.github/workflows/ci.yml) pin Simulacat and
+Simulacat Core by commit. Check out those revisions in sibling directories
+before running the contract locally. With Node, Bun and the Ghillie development
+environment available, run the following from the Ghillie root.
+
+```bash
+(cd ../simulacat-core && bun install --frozen-lockfile && make generate build)
+(
+  export PYTHONPATH="$PWD/../simulacat"
+  export GHILLIE_SIMULACAT_CORE="$PWD/../simulacat-core/bin/seeded.cjs"
+  GHILLIE_TEST_DB=sqlite uv run --frozen pytest -q tests/integration/test_simulacat.py
+)
+```
+
+The test starts a loopback listener with synthetic data. It checks page-two
+cursor replay, the update watermark, pull request metadata, commit ancestry,
+and documentation path boundaries. It skips when `GHILLIE_SIMULACAT_CORE` is
+unset. A configured runner that cannot start fails the test.
