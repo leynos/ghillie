@@ -22,6 +22,7 @@ Follow one estate's imports in the log::
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import enum
 import time
@@ -156,7 +157,19 @@ class MutationRecorder:
         )
 
     def elapsed_seconds(self, record: MutationRecord) -> float:
-        """Measure an adapter interval on this recorder's own clock."""
+        """Measure an adapter interval on this recorder's own clock.
+
+        Parameters
+        ----------
+        record:
+            Mutation record created with this same recorder and clock.
+
+        Returns
+        -------
+        float
+            Elapsed seconds since the record began.
+
+        """
         return self._clock() - record.started
 
     def record_mutation(
@@ -234,6 +247,32 @@ class MutationRecorder:
     def _elapsed_ms(self, started: float) -> float:
         """Return the milliseconds elapsed since *started*."""
         return (self._clock() - started) * 1000
+
+
+def record_pre_dispatch_failure(
+    recorder: MutationRecorder,
+    record: MutationRecord,
+    error: Exception | asyncio.CancelledError,
+) -> None:
+    """Record one D21 outcome when decoding prevents service dispatch.
+
+    Parameters
+    ----------
+    recorder:
+        Recorder that began the pre-dispatch attempt.
+    record:
+        Attempt metadata and start instant from that recorder.
+    error:
+        Failure or cancellation that stopped decoding. Its public class is
+        logged without including private exception details.
+
+    """
+    match error:
+        case asyncio.CancelledError():
+            outcome = MutationOutcome.CANCELLED
+        case _:
+            outcome = MutationOutcome.FAILED
+    recorder.record_mutation(record, outcome=outcome, details=failure_details(error))
 
 
 def import_details(summary: CatalogueImportSummary) -> str:

@@ -1815,8 +1815,9 @@ expert-panel review.
   injects their storage adapters, and the HTTP decoder parses the upload before
   calling the service. For a successful decode, the request carries the elapsed
   decode interval through that boundary. The service adds it to its own clock's
-  interval for one D21 terminal duration; the clocks need no common origin. A
-  failed or cancelled decode records its own terminal line.
+  interval for one D21 terminal duration. The two clocks can have different
+  origins. For a failed or cancelled decode, the HTTP adapter calls
+  `record_pre_dispatch_failure` before returning control to the caller.
 - D10, Vidai Mock is not used: no inference service is involved. The
   end-to-end test does not configure a status model at all (D13).
 - D11, ADR-005 records D3 ("Registry sync preserves operator ingestion
@@ -1885,24 +1886,19 @@ expert-panel review.
   `ghillie/estate/observability.py`, following the pattern D31 set for registry
   sync: the `MutationRecorder` there owns the record format, the outcome
   vocabulary, and the clock, and the service only decides which outcome
-  applies. The recorder is injected through `EstateCollaborators` beside the
-  importer factory and the catalogue parser, so a test can substitute one seam
-  — including a fixed clock that pins `duration_ms` — without the others.
-  Keeping rendering and timing out of `EstateManagementService` also keeps that
-  class about orchestration, which is what the hosted Unit Architecture check
-  asks for.
+  applies. Issue #233 supersedes the original `EstateCollaborators` wiring.
+  Inject the recorder directly into the service and into the HTTP decoder. The
+  decoder calls `ghillie.estate.observability.record_pre_dispatch_failure` on
+  rejection, failure or cancellation. After dispatch the service owns the
+  single terminal record.
 - D22, catalogue-import request value. The port method is
   `import_catalogue(estate_key, request: CatalogueImportRequest)` rather than a
-  five-argument signature. Rationale: the four request fields travel together
-  from the HTTP resource through the service to the importer, so grouping them
-  removes a data clump and keeps the driven port inside the repository's
-  parameter limits without a suppression. The frozen, slotted dataclass lives in
-  `ghillie.estate.models`, so the port stays free of transport types. The API
-  layer constructs it from the decoded body and the `dry_run` query flag; the
-  service unpacks it — it resolves the estate name for the importer factory
-  (request value, else the stored estate's name) and hands the parsed catalogue,
-  `commit_sha`, and `dry_run` to the persistence port as separate arguments.
-  Behaviour is identical to the positional form.
+  five-argument signature. Keep the parsed catalogue, commit, optional estate
+  name and dry-run flag together in the frozen request in
+  `ghillie.estate.models`. Issue #233 adds the optional elapsed decode interval
+  for D21. The service resolves the estate name before passing the request and
+  resolved name to `EstateCatalogue.apply_import`. The catalogue adapter
+  constructs the importer and passes it the catalogue, commit and dry-run flag.
 - D23, PR-B scope-tolerance exception. PR-B exceeds the per-PR tolerance in
   `Tolerances (exception triggers)`: the comparison against PR-A's head
   `5d7868f` reports 45 changed files, 8,298 additions, and 156 deletions: 8,142

@@ -960,12 +960,14 @@ re-raises, because `CancelledError` derives from `BaseException` and the
 record at all. Rendering and timing live in `MutationRecorder` in
 `ghillie/estate/observability.py`, which owns the record format, the outcome
 vocabulary (`succeeded`, `skipped`, `failed`, and `cancelled`), and the clock;
-the service decides only which outcome applies. Tests can inject a recorder
-with a fixed clock directly into the service. The HTTP adapter records failed
-or cancelled decoding attempts before dispatch. Once decoding succeeds, only
-the service records the mutation. Keeping this out of `EstateManagementService`
-also keeps that class about orchestration, which the hosted Unit Architecture
-check asks for.
+the service decides which outcome applies after dispatch. Inject a recorder
+into the HTTP decoder and one into the service to test the two intervals
+independently. The decoder validates the key before parsing untrusted input.
+The service repeats the check because direct port callers bypass HTTP. For a
+rejection, failure or cancellation before dispatch, the decoder calls
+`record_pre_dispatch_failure` in `ghillie.estate.observability` to emit the
+single terminal record. After successful decoding, only the service records the
+mutation.
 
 **Affected modules:** `ghillie/estate/observability.py`,
 `ghillie/estate/collaborators.py`, and `ghillie/estate/service.py`.

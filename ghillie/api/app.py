@@ -63,6 +63,7 @@ from ghillie.reporting.errors import ReportValidationError
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+    from ghillie.estate.observability import MutationRecorder
     from ghillie.estate.ports import EstateManagement
     from ghillie.reporting.service import ReportingService
 
@@ -107,6 +108,8 @@ class AppDependencies:
         Reporting service for on-demand report generation.
     estate_service
         Estate-management port backing the estate endpoints.
+    estate_import_recorder
+        Optional D21 recorder for decoding imports before service dispatch.
     api_token
         Optional bearer token. When set, every route except the probes
         requires it.
@@ -122,6 +125,7 @@ class AppDependencies:
     # cannot leak through a log line or an exception traceback.
     api_token: str | None = dc.field(default=None, repr=False)
     bootstrap_engine: AsyncEngine | None = None
+    estate_import_recorder: MutationRecorder | None = None
 
 
 def _has_domain_deps(deps: AppDependencies | None) -> bool:
@@ -195,7 +199,11 @@ def _build_middleware(
     return middleware
 
 
-def _register_estate_routes(app: falcon.asgi.App, estates: EstateManagement) -> None:
+def _register_estate_routes(
+    app: falcon.asgi.App,
+    estates: EstateManagement,
+    recorder: MutationRecorder | None = None,
+) -> None:
     """Register every estate-management route on *app*."""
     from ghillie.api.estate.resources import (
         CatalogueImportResource,
@@ -208,7 +216,7 @@ def _register_estate_routes(app: falcon.asgi.App, estates: EstateManagement) -> 
     app.add_route("/estates", EstateCollectionResource(estates=estates))
     app.add_route(
         "/estates/{estate_key}/catalogue-import",
-        CatalogueImportResource(estates=estates),
+        CatalogueImportResource(estates=estates, recorder=recorder),
     )
     app.add_route(
         "/estates/{estate_key}/registry-sync",
@@ -280,7 +288,7 @@ def create_app(
         )
 
     if deps is not None and deps.estate_service is not None:
-        _register_estate_routes(app, deps.estate_service)
+        _register_estate_routes(app, deps.estate_service, deps.estate_import_recorder)
 
     _register_error_handlers(app)
 

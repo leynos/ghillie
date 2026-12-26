@@ -388,22 +388,18 @@ Storage also reports outcomes and guarded changes:
 `ghillie.estate` is the application boundary for catalogue import, registry
 sync, repository listing, and ingestion toggles. Adapters depend on
 `ghillie.estate.ports.EstateManagement`, a `typing.Protocol`; the shipped
-implementation is `ghillie.estate.service.EstateManagementService`. The port
-contract is that implementations own their units of work and translate
-persistence and catalogue failures into `ghillie.estate.errors`, so the HTTP
-and CLI layers never import a catalogue, registry, or SQLAlchemy exception.
-`ghillie/estate/persistence.py` is the storage boundary: it issues the
-catalogue and registry calls and classifies their failures into the estate
-error vocabulary.
+implementation is `ghillie.estate.service.EstateManagementService`. The service
+takes the driven `EstateCatalogue` and `EstateRegistry` ports from
+`ghillie.estate.collaborators`. `CatalogueAdapter` and `RegistryAdapter` in
+`ghillie.estate.adapters` implement those ports. The catalogue adapter owns
+importer construction and catalogue queries, while the registry adapter owns
+calls to the registry service. Both route storage work through
+`ghillie/estate/persistence.py`, which classifies failures into the estate
+error vocabulary. This keeps the HTTP and CLI layers from importing catalogue,
+registry, or SQLAlchemy exceptions.
 
 ### Service responsibilities
 
-- **Untrusted YAML off the event loop.** `import_catalogue` validates the key,
-  then runs the injected catalogue parser through `asyncio.to_thread`, so
-  parsing a client-supplied document cannot block the loop. The production
-  parser is `ghillie.catalogue.loader.parse_catalogue_text`. A
-  `CatalogueValidationError` becomes a `CatalogueRejectedError` holding one
-  `Issue(code="catalogue_schema")` per validation message.
 - **Per-estate serialization.** Import and sync each run under an
   `asyncio.Lock` obtained from `_lock_for`. Each `EstateManagementService`
   instance keeps its own lock table, so the lock serializes import and sync
@@ -420,15 +416,15 @@ error vocabulary.
   `sqlalchemy.exc`. `ghillie/estate/translation.py` holds only the pure
   catalogue-validation translation: a `CatalogueValidationError` becomes a
   `CatalogueRejectedError` with one `catalogue_schema` `Issue` per message.
-  Neither module logs, so the service keeps ownership of the D21 record that
-  accompanies the outcome. An `IntegrityError` raised by an import or by a
-  registry projection becomes `EstateConflictError`. Any other SQLAlchemy
-  failure from a catalogue read or write becomes `StorageUnavailableError`, and
-  a non-integrity SQLAlchemy failure raised by the registry projection becomes
-  `RegistrySyncFailedError`. An ingestion toggle maps only
-  `RepositoryNotFoundError` and a storage outage, so an `IntegrityError` there
-  becomes `StorageUnavailableError` like any other SQLAlchemy failure. A
-  registry projection failure is classified through
+  Neither module logs. The service records outcomes after dispatch. The HTTP
+  decoder records failures that prevent dispatch. An `IntegrityError` raised by
+  an import or by a registry projection becomes `EstateConflictError`. Any
+  other SQLAlchemy failure from a catalogue read or write becomes
+  `StorageUnavailableError`, and a non-integrity SQLAlchemy failure raised by
+  the registry projection becomes `RegistrySyncFailedError`. An ingestion
+  toggle maps only `RepositoryNotFoundError` and a storage outage, so an
+  `IntegrityError` there becomes `StorageUnavailableError` like any other
+  SQLAlchemy failure. A registry projection failure is classified through
   `RegistrySyncError.__cause__`: an `IntegrityError` cause is a conflict, and
   `OperationalError` or `InterfaceError` causes are storage outages. The
   registry's `ESTATE_NOT_FOUND_REASON` becomes `EstateNotFoundError`; anything
@@ -445,11 +441,14 @@ its adapters pass. Hecate classifies it, with `ghillie.estate.errors` and
 `ghillie.estate.ports`, as `domain_ports`, so it imports only the standard
 library and estate-owned modules.
 
-- `CatalogueImportRequest` groups `catalogue_yaml`, `commit_sha`,
-  `estate_name`, and `dry_run`. The grouping keeps the port signature small and
-  lets an adapter pass one value through without re-listing each field;
-  `estate_name=None` keeps an existing name and names a new estate after its
-  key.
+- `CatalogueImportRequest` groups the decoded `catalogue: Catalogue`,
+  `commit_sha`, `estate_name`, `dry_run`, and `decode_duration_seconds`. The
+  grouping keeps the port signature small and lets an adapter pass one value
+  through without re-listing each field. `estate_name=None` keeps an existing
+  name and names a new estate after its key. The optional duration carries the
+  HTTP decoder's elapsed time before dispatch into the service's mutation
+  record. It is `None` for direct port callers without an HTTP decoding
+  interval.
 - `PageRequest` carries `limit` and `offset`; `RepositoryQuery` adds the
   optional `ingestion_enabled` filter. `Page[T]` and `RepositoryPage` return
   the items with `limit`, `offset`, `has_more`, and `next_offset`.
@@ -486,16 +485,27 @@ The inbound adapter is `ghillie/api/estate/resources.py`. It defines
 `EstateCollectionResource`, `CatalogueImportResource`, `RegistrySyncResource`,
 `EstateRepositoryCollectionResource`, and `RepositoryIngestionResource`, each
 holding an `EstateManagement` port. The resources depend on no catalogue,
-registry, or SQLAlchemy module: every failure they can see is an estate error,
-mapped centrally by `ghillie.api.errors`. Request and response bodies are
+registry, or SQLAlchemy module. Domain failures use estate errors, which
+`ghillie.api.errors` maps centrally. That module also defines transport errors
+such as malformed input and oversized payloads. Request and response bodies are
 msgspec structs in `ghillie/api/estate/schemas.py`; request structs forbid
 unknown fields, so a malformed body becomes one `DecodeError` and a 400.
 
-`ghillie/api/factory.py` composes the service. `build_estate_service`
-constructs one `RepositoryRegistryService(session_factory, session_factory)`
-and passes it to `EstateManagementService(session_factory, registry=registry)`,
-so that wiring shares one session factory between the catalogue and Silver
-stores.
+For catalogue imports, `CatalogueImportResource` passes the decoded request to
+`decode_import` in `ghillie/api/estate/decode.py` before calling the estate
+port. It supplies `DecodeDependencies` with the recorder and parser. This HTTP
+adapter validates the key and parses uploaded YAML with `asyncio.to_thread`,
+using `ghillie.catalogue.loader.parse_catalogue_text`. Parsing therefore cannot
+block the event loop. A `CatalogueValidationError` becomes a
+`CatalogueRejectedError` with one `Issue(code="catalogue_schema")` per
+validation message. The service validates the key again because direct callers
+can bypass HTTP decoding.
+
+`ghillie/api/factory.py` composes the service. `build_estate_service` constructs
+`CatalogueAdapter(session_factory)` and a `RegistryAdapter` around
+`RepositoryRegistryService(session_factory, session_factory)`, then passes both
+driven ports to `EstateManagementService`. The adapters share one session
+factory here, while keeping the service independent of those storage details.
 
 The adapter's dependency direction is inward. The package docstring in
 `ghillie/api/estate/__init__.py` states that the resources depend only on
@@ -575,25 +585,29 @@ Hecate enforces the declared import direction through `[tool.hecate]` in
 - `ghillie.catalogue.importer` belongs to `package_facade` because it re-exports
   the public API. Keep this rule after the specific module prefixes.
 
-The estate boundary spans four groups:
+The estate service and its composition use four groups:
 
-- `ghillie.estate.errors`, `ghillie.estate.models`, and `ghillie.estate.ports`
-  are `domain_ports`; that group may import only `domain_ports`.
-- The remaining `ghillie.estate` modules — the service, translation,
-  observability, and collaborators code — fall under the generic
-  `ghillie.estate` prefix in the `application` group, which may import
-  `application`, `domain_ports`, and `outbound_adapter` modules.
-- `ghillie.estate.persistence` and `ghillie.catalogue.queries` are
-  `outbound_adapter` modules, the group allowed to import `application`,
-  `domain_ports`, and other `outbound_adapter` modules.
+- `ghillie.estate.errors`, `ghillie.estate.models`, `ghillie.estate.ports`,
+  and `ghillie.estate.collaborators` are `domain_ports`; that group may import
+  only `domain_ports`.
+- `ghillie.estate.persistence`, `ghillie.estate.adapters`, and
+  `ghillie.catalogue.queries` are `outbound_adapter` modules, the group allowed
+  to import `application`, `domain_ports`, and other `outbound_adapter`
+  modules. The estate adapters implement the driven ports and keep importer,
+  catalogue, and registry calls outside the service.
+- The remaining `ghillie.estate` modules — service, translation, and
+  observability — fall under the generic `ghillie.estate` prefix in the
+  `application` group, which may import `application`, `domain_ports`, and
+  `outbound_adapter` modules.
 - `ghillie.storage_bootstrap` is a `composition_root`, the group allowed to
   import every other layer.
 
 Declaration order matters because Hecate uses first-match semantics. The leaf
-`ghillie.estate.errors`, `ghillie.estate.models`, `ghillie.estate.ports`, and
-`ghillie.estate.persistence` entries must precede the generic `ghillie.estate`
-prefix, or the application group would claim the domain ports and the
-persistence adapter. The composition-root group, which also holds
+`ghillie.estate.collaborators`, `ghillie.estate.errors`,
+`ghillie.estate.models`, and `ghillie.estate.ports` entries, and the outbound
+`ghillie.estate.persistence` and `ghillie.estate.adapters` entries must precede
+the generic `ghillie.estate` prefix, or the application group would claim the
+domain ports and outbound adapters. The composition-root group, which also holds
 `ghillie.api.app` and `ghillie.api.factory`, is declared before the
 inbound-adapter group so those modules are classified as composition roots
 rather than by the generic `ghillie.api` prefix. There is no generic
@@ -610,15 +624,20 @@ Import, sync, and ingestion-toggle attempts each emit one structured record,
 whether they succeed or fail. Rendering is owned by `MutationRecorder` in
 `ghillie/estate/observability.py`, which follows the shape that
 `ghillie/registry/observability.py` established: the module is the only place
-that renders these lines. The service decides which outcome applies and calls
-the recorder; it measures no duration itself.
+that renders these lines. The service owns records after dispatch, including
+sync and toggle outcomes. If key validation or catalogue parsing fails, or
+parsing is cancelled before dispatch, `decode_import` calls
+`record_pre_dispatch_failure` in `ghillie.estate.observability` to emit the one
+terminal record. A successful decode leaves the terminal outcome to the service.
 
-`ghillie/estate/collaborators.py` groups the three seams the service does not
-own: the importer factory, the catalogue parser, and the recorder. The service
-takes an `EstateCollaborators` value, defaulting to the production
-implementations, so a test can substitute one seam without the others. The
-recorder holds its clock, defaulting to `time.perf_counter`, so a test can pin
-the rendered `duration_ms` exactly.
+`AppDependencies.estate_import_recorder` can inject the decoder's recorder.
+`CatalogueImportResource` supplies a default when it is absent and passes it in
+a `DecodeDependencies` value to `decode_import`. The service keeps its own
+injected recorder. `decode_duration_seconds` carries the decoder's elapsed
+interval to the service, which adds it to the duration it measures after
+dispatch. This lets the two recorders use separate clocks without comparing
+their absolute clock readings. Each recorder defaults to `time.perf_counter`,
+so tests can pin the rendered `duration_ms` exactly.
 
 - Import records carry `operation=estate.import`, the estate key, the commit
   SHA (`-` when absent), the dry-run flag, the per-family created, updated, and
@@ -731,12 +750,12 @@ Falcon passes every middleware hook its full positional contract, while
 `BearerTokenMiddleware.process_request`/`process_response` and
 `EstateOutcomeMiddleware.process_response` read only part of theirs, so the
 unused parameters need parameter rules rather than a signature that would stop
-implementing the protocol. The service calls `MutationRecorder` through an
-injected instance, so `_elapsed_ms`, `begin_mutation`, `begin_toggle`,
-`record_mutation`, and `record_toggle` are reached only through a qualified
-attribute chain. `pyproject.toml` therefore declares entry-point rules for
-those three groups, and `tests/unit/test_skylos_lint_contract.py` pins their
-names alongside the registry rules.
+implementing the protocol. The service and HTTP decoder use `MutationRecorder`
+through injected instances, so `_elapsed_ms`, `begin_mutation`, `begin_toggle`,
+`record_mutation`, and `record_toggle` are reached through qualified attribute
+chains. `pyproject.toml` therefore declares entry-point rules for those three
+groups, and `tests/unit/test_skylos_lint_contract.py` pins their names
+alongside the registry rules.
 
 The Skylos Makefile contract is parsed with pinned Makeutil in
 `tests/unit/test_skylos_lint_contract.py`; `make test` requires that parser.

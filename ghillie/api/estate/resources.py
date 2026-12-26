@@ -15,7 +15,7 @@ import falcon
 import msgspec
 
 from ghillie.api.errors import InvalidInputError, PayloadTooLargeError
-from ghillie.api.estate.decode import decode_import
+from ghillie.api.estate.decode import DecodeDependencies, decode_import
 from ghillie.api.estate.schemas import (
     CatalogueImportResponse,
     CountResponse,
@@ -41,6 +41,7 @@ from ghillie.estate.models import (
     RepositoryPage,
     RepositoryQuery,
 )
+from ghillie.estate.observability import MutationRecorder
 
 if typ.TYPE_CHECKING:
     from falcon.asgi import Request, Response
@@ -313,9 +314,12 @@ class EstateCollectionResource:
 class CatalogueImportResource:
     """Resource for ``POST /estates/{estate_key}/catalogue-import``."""
 
-    def __init__(self, *, estates: EstateManagement) -> None:
+    def __init__(
+        self, *, estates: EstateManagement, recorder: MutationRecorder | None = None
+    ) -> None:
         """Store the estate-management port."""
         self._estates = estates
+        self._recorder = recorder if recorder is not None else MutationRecorder()
 
     async def on_post(
         self,
@@ -362,6 +366,7 @@ class CatalogueImportResource:
                 estate_key,
                 body,
                 dry_run=_flag_param(req, "dry_run"),
+                dependencies=DecodeDependencies(self._recorder),
             ),
         )
         resp.media = msgspec.to_builtins(_import_response(summary))

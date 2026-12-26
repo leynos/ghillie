@@ -8,6 +8,7 @@ toggle behaviour live in ``test_estate_service_queries.py``.
 
 import asyncio
 import gc
+import http
 import typing as typ
 import weakref
 
@@ -22,7 +23,7 @@ from sqlalchemy.exc import (
 )
 
 from ghillie.api.app import AppDependencies, create_app
-from ghillie.api.estate.decode import decode_import
+from ghillie.api.estate.decode import DecodeDependencies, decode_import
 from ghillie.api.estate.schemas import ImportCatalogueRequest
 from ghillie.catalogue.importer import CatalogueImporter, CatalogueImportResult
 from ghillie.catalogue.loader import parse_catalogue_text
@@ -597,7 +598,7 @@ async def test_a_substituted_catalogue_parser_is_used() -> None:
         "demo",
         ImportCatalogueRequest(catalogue_yaml=catalogue_document(), commit_sha="c1"),
         dry_run=False,
-        parser=_parse,
+        dependencies=DecodeDependencies(MutationRecorder(), _parse),
     )
 
     assert parsed == [catalogue_document()], (
@@ -666,7 +667,6 @@ async def test_the_service_times_records_with_the_injected_clock(
 async def test_import_duration_includes_successful_decode(
     session_factory: async_sessionmaker[AsyncSession],
     registry: RepositoryRegistryService,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """HTTP parsing and service clocks need no shared epoch or recorder."""
     decode_clock = _TickingClock(step=0.25)
@@ -674,15 +674,14 @@ async def test_import_duration_includes_successful_decode(
         decode_clock()
     decode_recorder = MutationRecorder(clock=decode_clock)
     service_recorder = MutationRecorder(clock=_TickingClock(step=0.5))
-    monkeypatch.setattr(
-        "ghillie.api.estate.decode.MutationRecorder", lambda: decode_recorder
-    )
     service = EstateManagementService(
         CatalogueAdapter(session_factory),
         registry=RegistryAdapter(registry),
         recorder=service_recorder,
     )
-    app = create_app(AppDependencies(estate_service=service))
+    app = create_app(
+        AppDependencies(estate_service=service, estate_import_recorder=decode_recorder)
+    )
     transport = httpx.ASGITransport(app=typ.cast("typ.Any", app))
     with capture_femto_logs("ghillie.estate.observability") as logs:
         async with httpx.AsyncClient(
@@ -694,6 +693,6 @@ async def test_import_duration_includes_successful_decode(
             )
         logs.wait_for_timeout()
 
-    assert response.status_code == 200
+    assert response.status_code == http.HTTPStatus.OK, "import should succeed"
     [line] = _mutation_lines(logs, "estate.import")
-    assert "duration_ms=750.0" in line
+    assert "duration_ms=750.0" in line, "duration should add both clock intervals"

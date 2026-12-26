@@ -61,10 +61,14 @@ async def test_import_and_sync_use_engine_free_driven_ports() -> None:
     imported = await service.import_catalogue("alpha", request)
     synchronized = await service.sync_registry("alpha", dry_run=False)
 
-    assert catalogue.imports == [("alpha", "commit-1", "Alpha")]
-    assert catalogue.lookups == ["alpha", "alpha"]
-    assert imported.projects.updated == 1
-    assert synchronized.repositories_updated == 2
+    assert catalogue.imports == [("alpha", "commit-1", "Alpha")], (
+        "resolve the existing estate name before importing"
+    )
+    assert catalogue.lookups == ["alpha", "alpha"], (
+        "look up the estate once per operation"
+    )
+    assert imported.projects.updated == 1, "return the catalogue update count"
+    assert synchronized.repositories_updated == 2, "return the registry update count"
     registry.sync_registry.assert_awaited_once_with("alpha", dry_run=False)
 
 
@@ -81,8 +85,10 @@ async def test_estate_reads_and_toggles_use_injected_ports() -> None:
     service = EstateManagementService(catalogue, registry=registry)
 
     page = await service.list_estates(PageRequest(limit=1))
-    assert [row.key for row in page.items] == ["alpha"]
-    assert page.next_offset == 1
+    assert [row.key for row in page.items] == ["alpha"], (
+        "exclude the lookahead row from the page"
+    )
+    assert page.next_offset == 1, "resume after the returned estate"
     catalogue.list_estates.assert_awaited_once_with(limit=2, offset=0)
     await service.set_ingestion("org", "alpha", enabled=True)
     registry.set_ingestion.assert_awaited_once_with("org", "alpha", enabled=True)

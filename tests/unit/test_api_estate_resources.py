@@ -12,9 +12,12 @@ import datetime as dt
 import http
 import json
 import typing as typ
+from unittest import mock
 
 import httpx
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from ghillie.api.app import AppDependencies, create_app
 from ghillie.catalogue.loader import parse_catalogue_text
@@ -206,7 +209,6 @@ _IMPORT_BODY = {
 def test_cancellation_during_decode_never_dispatches_import(
     client: falcon.testing.TestClient,
     service: FakeEstateManagement,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Record one cancelled parse without entering the estate service."""
 
@@ -214,17 +216,19 @@ def test_cancellation_during_decode_never_dispatches_import(
         """Simulate cancellation while the parser is off the event loop."""
         raise asyncio.CancelledError
 
-    monkeypatch.setattr("ghillie.api.estate.decode.asyncio.to_thread", cancel)
-    with capture_femto_logs("ghillie.estate.observability") as logs:
+    with (
+        mock.patch("ghillie.api.estate.decode.asyncio.to_thread", cancel),
+        capture_femto_logs("ghillie.estate.observability") as logs,
+    ):
         with pytest.raises(asyncio.CancelledError):
             client.simulate_post("/estates/demo/catalogue-import", json=_IMPORT_BODY)
         logs.wait_for_timeout()
-    assert service.imports == []
+    assert service.imports == [], "cancelled decoding must not dispatch an import"
     lines = [
         record.message for record in logs.records if "estate.import" in record.message
     ]
-    assert len(lines) == 1
-    assert "outcome=cancelled" in lines[0]
+    assert len(lines) == 1, "cancelled decoding needs one terminal D21 record"
+    assert "outcome=cancelled" in lines[0], "record must name cancellation"
 
 
 def test_import_returns_the_documented_envelope(
@@ -359,7 +363,7 @@ def test_import_rejects_a_body_over_the_limit_by_content_length(
     assert service.imports == [], "invalid input should not reach the service"
 
 
-def _import_body_of_size(size: int) -> bytes:
+def _import_body_of_size(size: int, *, unit: str = "é\n#") -> bytes:
     """Return a JSON import body whose serialized form is exactly *size* bytes.
 
     The padding mixes a multibyte character with a JSON-escaped newline, so the
@@ -369,13 +373,25 @@ def _import_body_of_size(size: int) -> bytes:
     body = {"commit_sha": "c1", "catalogue_yaml": catalogue_document() + "#"}
     padding = size - len(json.dumps(body, ensure_ascii=False).encode())
     assert padding >= 0, "the requested size must fit the envelope"
-    unit = "é\n#"
+    assert unit, "padding must make progress"
     unit_bytes = len(json.dumps(unit, ensure_ascii=False).encode()) - 2
     repeats, remainder = divmod(padding, unit_bytes)
     body["catalogue_yaml"] += unit * repeats + "x" * remainder
     encoded = json.dumps(body, ensure_ascii=False).encode()
     assert len(encoded) == size, "the helper must hit the requested byte size"
     return encoded
+
+
+@given(
+    text=st.text(alphabet='é水🌲\\"\n# ', max_size=16),
+    size=st.integers(min_value=2048, max_value=4096),
+)
+def test_import_body_padding_preserves_byte_length(text: str, size: int) -> None:
+    """Exercise UTF-8 and JSON escaping together at arbitrary byte boundaries."""
+    unit = f"é\n#{text}"
+    encoded = _import_body_of_size(size, unit=unit)
+    assert len(encoded) == size, "padding must count encoded bytes"
+    assert unit in json.loads(encoded)["catalogue_yaml"], "padding must survive JSON"
 
 
 @pytest.mark.parametrize("offset", [-1, 0, 1])
