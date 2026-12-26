@@ -569,3 +569,15 @@ def test_importer_keeps_the_estate_description_on_rename(
     assert estate.description == "Maintained outside the catalogue", (
         "rename should keep the description"
     )
+
+
+def test_apply_changes_updates_every_field_before_reporting_change() -> None:
+    """An early change must not short-circuit subsequent field assignments."""
+    from ghillie.catalogue.reconciliation import apply_changes
+
+    project = ProjectRecord(key="alpha", name="Old", description="Old")
+    fields = {"name": "New", "description": None}
+    assert apply_changes(project, fields)
+    assert project.name == "New"
+    assert project.description is None
+    assert not apply_changes(project, fields)

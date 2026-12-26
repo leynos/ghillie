@@ -18,11 +18,13 @@ from .storage import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from sqlalchemy.ext.asyncio import (
         AsyncSession,
     )
 
-    from .models import Catalogue, Component, ComponentLink
+    from .models import Catalogue, Component, ComponentLink, Project
 
 
 @dataclasses.dataclass(slots=True)
@@ -70,159 +72,147 @@ def set_if_changed(model: object, attr: str, value: object) -> bool:
     return True
 
 
+def apply_changes(record: object, fields: cabc.Mapping[str, object]) -> bool:
+    """Apply every field even when an earlier assignment already changed the row."""
+    changed = False
+    for name, value in fields.items():
+        changed |= set_if_changed(record, name, value)
+    return changed
+
+
+def _project_fields(project: Project) -> dict[str, object]:
+    """Share the storage representation between inserts and updates."""
+    return {
+        "name": project.name,
+        "description": project.description,
+        "programme": project.programme,
+        "noise": msgspec.to_builtins(project.noise),
+        "status_preferences": msgspec.structs.asdict(project.status),
+        "documentation_paths": project.documentation_paths,
+    }
+
+
 async def reconcile_projects(
     session: AsyncSession,
     estate: Estate,
     catalogue: Catalogue,
     result: CatalogueImportResult,
 ) -> dict[str, ProjectRecord]:
-    """Upsert and prune project records for the given estate."""
-    existing_projects = {
-        project.key: project
-        for project in (
-            await session.scalars(
-                select(ProjectRecord).where(ProjectRecord.estate_id == estate.id)
-            )
-        ).all()
-    }
-
-    seen_keys: set[str] = set()
-    for project in catalogue.projects:
-        seen_keys.add(project.key)
-        if project.key in existing_projects:
-            record = existing_projects[project.key]
-            changed = False
-            changed |= set_if_changed(record, "name", project.name)
-            changed |= set_if_changed(record, "description", project.description)
-            changed |= set_if_changed(record, "programme", project.programme)
-            changed |= set_if_changed(
-                record, "noise", msgspec.to_builtins(project.noise)
-            )
-            changed |= set_if_changed(
-                record,
-                "status_preferences",
-                msgspec.structs.asdict(project.status),
-            )
-            changed |= set_if_changed(
-                record, "documentation_paths", project.documentation_paths
-            )
-            if changed:
-                result.projects_updated += 1
-        else:
-            record = ProjectRecord(
-                estate_id=estate.id,
-                key=project.key,
-                name=project.name,
-                description=project.description,
-                programme=project.programme,
-                noise=msgspec.to_builtins(project.noise),
-                status_preferences=msgspec.structs.asdict(project.status),
-                documentation_paths=project.documentation_paths,
-            )
-            session.add(record)
-            existing_projects[project.key] = record
-            result.projects_created += 1
-
-    for key, record in list(existing_projects.items()):
-        if key not in seen_keys:
-            await session.delete(record)
-            result.projects_deleted += 1
-            existing_projects.pop(key, None)
-
-    return existing_projects
-
-
-async def reconcile_components(  # noqa: PLR0913
-    session: AsyncSession,
-    project_index: dict[str, ProjectRecord],
-    estate_id: str,
-    catalogue: Catalogue,
-    result: CatalogueImportResult,
-) -> dict[str, ComponentRecord]:
-    """Upsert components per project and prune missing ones, then prune repos."""
-    # Catalogue validation enforces global component key uniqueness across
-    # an estate. Component indexing here depends on that invariant.
-    repo_index = {
-        repo.slug: repo
-        for repo in (await session.scalars(select(RepositoryRecord))).all()
-    }
-    existing_repo_ids = {repo.id for repo in repo_index.values()}
-
-    component_index: dict[str, ComponentRecord] = {}
-
-    for project in catalogue.projects:
-        record = project_index[project.key]
-        existing_components = {
-            component.key: component
-            for component in (
-                await session.scalars(
-                    select(ComponentRecord)
-                    .where(ComponentRecord.project_id == record.id)
-                    .options(
-                        selectinload(ComponentRecord.repository),
-                        selectinload(ComponentRecord.outgoing_edges),
-                    )
-                )
-            ).all()
-        }
-
-        seen_components: set[str] = set()
-        for component in project.components:
-            seen_components.add(component.key)
-            repository_record = ensure_repository(
-                session, repo_index, component, result
-            )
-
-            if component.key in existing_components:
-                comp_record = existing_components[component.key]
-                changed = False
-                changed |= set_if_changed(comp_record, "name", component.name)
-                changed |= set_if_changed(comp_record, "type", component.type)
-                changed |= set_if_changed(comp_record, "lifecycle", component.lifecycle)
-                changed |= set_if_changed(
-                    comp_record, "description", component.description
-                )
-                changed |= set_if_changed(comp_record, "notes", list(component.notes))
-                changed |= set_if_changed(
-                    comp_record,
-                    "repository",
-                    repository_record,
-                )
-                if changed:
-                    result.components_updated += 1
-            else:
-                comp_record = ComponentRecord(
-                    project_id=record.id,
-                    repository=repository_record,
-                    key=component.key,
-                    name=component.name,
-                    type=component.type,
-                    lifecycle=component.lifecycle,
-                    description=component.description,
-                    notes=list(component.notes),
-                )
-                session.add(comp_record)
-                result.components_created += 1
-                existing_components[component.key] = comp_record
-
-            component_index[component.key] = comp_record
-
-        for key, comp_record in list(existing_components.items()):
-            if key not in seen_components:
-                await session.delete(comp_record)
-                result.components_deleted += 1
-                existing_components.pop(key, None)
-
-    await _prune_unreferenced_repositories(
-        session,
-        repo_index,
-        component_index,
-        estate_id,
-        existing_repo_ids,
-        result,
+    """Upsert project rows without fetching their component collections."""
+    rows = await session.scalars(
+        select(ProjectRecord).where(ProjectRecord.estate_id == estate.id)
     )
+    projects = {row.key: row for row in rows}
+    for project in catalogue.projects:
+        fields = _project_fields(project)
+        record = projects.get(project.key)
+        if record is None:
+            record = ProjectRecord(estate_id=estate.id, key=project.key, **fields)
+            session.add(record)
+            projects[project.key] = record
+            result.projects_created += 1
+        elif apply_changes(record, fields):
+            result.projects_updated += 1
 
-    return component_index
+    desired = {project.key for project in catalogue.projects}
+    for key in projects.keys() - desired:
+        await session.delete(projects.pop(key))
+        result.projects_deleted += 1
+    return projects
+
+
+class ComponentReconciler:
+    """Share one repository index across all projects in a single import."""
+
+    def __init__(self, session: AsyncSession, result: CatalogueImportResult) -> None:
+        """Keep all mutations inside the importer transaction."""
+        self.session = session
+        self.result = result
+        self.repositories: dict[str, RepositoryRecord] = {}
+
+    async def reconcile(
+        self,
+        project_index: dict[str, ProjectRecord],
+        estate_id: str,
+        catalogue: Catalogue,
+    ) -> dict[str, ComponentRecord]:
+        """Prune repositories only after every project's references are known."""
+        rows = await self.session.scalars(select(RepositoryRecord))
+        self.repositories = {row.slug: row for row in rows}
+        original = tuple(self.repositories.values())
+        components: dict[str, ComponentRecord] = {}
+        for project in catalogue.projects:
+            record = project_index[project.key]
+            components.update(await self._project(record.id, project))
+        desired = {row.repository for row in components.values()}
+        for repository in original:
+            if repository not in desired:
+                await self._prune_repository(repository, estate_id)
+        return components
+
+    async def _project(
+        self, project_id: str, project: Project
+    ) -> dict[str, ComponentRecord]:
+        """Load component relationships only for the project being reconciled."""
+        rows = await self.session.scalars(
+            select(ComponentRecord)
+            .where(ComponentRecord.project_id == project_id)
+            .options(
+                selectinload(ComponentRecord.repository),
+                selectinload(ComponentRecord.outgoing_edges),
+            )
+        )
+        existing = {row.key: row for row in rows}
+        for component in project.components:
+            self._upsert(existing, project_id, component)
+        desired = {component.key for component in project.components}
+        for key in existing.keys() - desired:
+            await self.session.delete(existing.pop(key))
+            self.result.components_deleted += 1
+        return existing
+
+    def _upsert(
+        self,
+        existing: dict[str, ComponentRecord],
+        project_id: str,
+        component: Component,
+    ) -> None:
+        """Count changed components once, regardless of how many fields differ."""
+        fields: dict[str, object] = {
+            "name": component.name,
+            "type": component.type,
+            "lifecycle": component.lifecycle,
+            "description": component.description,
+            "notes": list(component.notes),
+            "repository": ensure_repository(
+                self.session, self.repositories, component, self.result
+            ),
+        }
+        record = existing.get(component.key)
+        if record is None:
+            record = ComponentRecord(project_id=project_id, key=component.key, **fields)
+            self.session.add(record)
+            existing[component.key] = record
+            self.result.components_created += 1
+        elif apply_changes(record, fields):
+            self.result.components_updated += 1
+
+    async def _prune_repository(
+        self, repository: RepositoryRecord, estate_id: str
+    ) -> None:
+        """Preserve a repository still referenced by another estate."""
+        other_usage = await self.session.scalar(
+            select(func.count())
+            .select_from(ComponentRecord)
+            .join(ProjectRecord, ComponentRecord.project_id == ProjectRecord.id)
+            .where(
+                ComponentRecord.repository_id == repository.id,
+                ProjectRecord.estate_id != estate_id,
+            )
+        )
+        if not other_usage:
+            await self.session.delete(repository)
+            self.result.repositories_deleted += 1
 
 
 def ensure_repository(
@@ -260,39 +250,6 @@ def ensure_repository(
     return repository
 
 
-async def _prune_unreferenced_repositories(  # noqa: PLR0913
-    session: AsyncSession,
-    repo_index: dict[str, RepositoryRecord],
-    component_index: dict[str, ComponentRecord],
-    estate_id: str,
-    existing_repo_ids: set[str],
-    result: CatalogueImportResult,
-) -> None:
-    """Delete repositories unreferenced by any component across estates."""
-    desired_repo_ids: set[str] = set()
-    for comp in component_index.values():
-        repo = comp.repository
-        repo_id = getattr(repo, "id", None)
-        if repo_id is not None:
-            desired_repo_ids.add(repo_id)
-    for slug, repository in list(repo_index.items()):
-        if repository.id in existing_repo_ids and repository.id not in desired_repo_ids:
-            other_usage = await session.scalar(
-                select(func.count())
-                .select_from(ComponentRecord)
-                .join(ProjectRecord, ComponentRecord.project_id == ProjectRecord.id)
-                .where(
-                    ComponentRecord.repository_id == repository.id,
-                    ProjectRecord.estate_id != estate_id,
-                )
-            )
-            if other_usage and other_usage > 0:
-                continue
-            await session.delete(repository)
-            result.repositories_deleted += 1
-            repo_index.pop(slug, None)
-
-
 async def _load_existing_edges(
     session: AsyncSession,
     component_ids: set[str],
@@ -313,6 +270,23 @@ async def _load_existing_edges(
     }
 
 
+def catalogue_components(catalogue: Catalogue) -> cabc.Iterator[Component]:
+    """Visit components in catalogue order across projects."""
+    for project in catalogue.projects:
+        yield from project.components
+
+
+def _links(component: Component) -> cabc.Iterator[tuple[str, ComponentLink]]:
+    """Pair each outgoing edge with its persisted relationship type."""
+    for name, links in (
+        ("depends_on", component.depends_on),
+        ("blocked_by", component.blocked_by),
+        ("emits_events_to", component.emits_events_to),
+    ):
+        for link in links:
+            yield name, link
+
+
 def _build_desired_edges(
     component_index: dict[str, ComponentRecord],
     catalogue: Catalogue,
@@ -323,25 +297,18 @@ def _build_desired_edges(
     from .validation import CatalogueValidationError
 
     desired_edges: dict[tuple[str, str, str], ComponentLink] = {}
-    for project in catalogue.projects:
-        for comp in project.components:
-            source = component_index[comp.key]
-            for edge_name, edges in (
-                ("depends_on", comp.depends_on),
-                ("blocked_by", comp.blocked_by),
-                ("emits_events_to", comp.emits_events_to),
-            ):
-                for edge in edges:
-                    try:
-                        target = component_index[edge.component]
-                    except KeyError as exc:
-                        message = (
-                            f"edge from {comp.key} references unknown component "
-                            f"{edge.component}; catalogue must maintain globally "
-                            "unique component keys"
-                        )
-                        raise CatalogueValidationError([message]) from exc
-                    desired_edges[(source.id, target.id, edge_name)] = edge
+    for comp in catalogue_components(catalogue):
+        source = component_index[comp.key]
+        for edge_name, edge in _links(comp):
+            target = component_index.get(edge.component)
+            if target is None:
+                message = (
+                    f"edge from {comp.key} references unknown component "
+                    f"{edge.component}; catalogue must maintain globally "
+                    "unique component keys"
+                )
+                raise CatalogueValidationError([message])
+            desired_edges[(source.id, target.id, edge_name)] = edge
 
     return desired_edges
 

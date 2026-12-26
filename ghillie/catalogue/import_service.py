@@ -30,7 +30,7 @@ if typ.TYPE_CHECKING:
 
 from .reconciliation import (
     CatalogueImportResult,
-    reconcile_components,
+    ComponentReconciler,
     reconcile_edges,
     reconcile_projects,
     set_if_changed,
@@ -158,8 +158,8 @@ class CatalogueImporter:
                     return result
 
             project_index = await reconcile_projects(session, estate, catalogue, result)
-            component_index = await reconcile_components(
-                session, project_index, estate.id, catalogue, result
+            component_index = await ComponentReconciler(session, result).reconcile(
+                project_index, estate.id, catalogue
             )
             await reconcile_edges(session, component_index, catalogue, result)
 
