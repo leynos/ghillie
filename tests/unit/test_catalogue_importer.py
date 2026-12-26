@@ -254,6 +254,66 @@ projects:
     assert branch == "develop"
 
 
+def test_importer_prunes_project_and_edge(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """Count project and edge deletion while retaining another project's rows."""
+    importer = CatalogueImporter(session_factory, estate_key="demo")
+    initial = tmp_path / "with-edge.yaml"
+    initial.write_text(
+        """version: 1
+projects:
+  - key: alpha
+    name: Alpha
+    components:
+      - key: alpha-api
+        name: Alpha API
+        depends_on:
+          - component: alpha-worker
+            kind: runtime
+        emits_events_to:
+          - component: alpha-worker
+      - key: alpha-worker
+        name: Alpha Worker
+  - key: beta
+    name: Beta
+    components:
+      - key: beta-api
+        name: Beta API
+""",
+        encoding="utf-8",
+    )
+    updated = tmp_path / "without-edge.yaml"
+    updated.write_text(
+        """version: 1
+projects:
+  - key: alpha
+    name: Alpha
+    components:
+      - key: alpha-api
+        name: Alpha API
+        depends_on:
+          - component: alpha-worker
+            kind: dev
+      - key: alpha-worker
+        name: Alpha Worker
+""",
+        encoding="utf-8",
+    )
+
+    first = asyncio.run(importer.import_path(initial, commit_sha="v1"))
+    assert first.projects_created == 2
+    assert first.edges_created == 2
+    assert _count_rows(session_factory) == (2, 3, 2, 0)
+
+    second = asyncio.run(importer.import_path(updated, commit_sha="v2"))
+    assert not second.skipped
+    assert second.projects_deleted == 1
+    assert second.edges_updated == 1
+    assert second.edges_deleted == 1
+    assert _count_rows(session_factory) == (1, 2, 1, 0)
+
+
 def _make_noise_catalogue_yaml(
     *,
     is_enabled: bool,
@@ -625,15 +685,24 @@ async def test_repeat_import_does_not_load_project_components(
     path = Path("examples/wildside-catalogue.yaml")
     await importer.import_path(path, commit_sha="first")
     loads: list[str] = []
+    selects: list[str] = []
 
     def record_load(state: ORMExecuteState) -> None:
         """Observe relationship paths without depending on SQL spelling."""
         if state.is_relationship_load:
             loads.append(str(state.loader_strategy_path))
+        if state.is_select:
+            selects.append(" ".join(str(state.statement).lower().split()))
 
     event.listen(Session, "do_orm_execute", record_load)
     try:
-        await importer.import_path(path, commit_sha="second")
+        result = await importer.import_path(path, commit_sha="second")
     finally:
         event.remove(Session, "do_orm_execute", record_load)
     assert not any("ProjectRecord.components" in path_name for path_name in loads)
+    assert not result.skipped
+    assert result.projects_created == result.projects_deleted == 0
+    assert result.components_created == result.components_deleted == 0
+    assert result.edges_created == result.edges_deleted == 0
+    assert any(" from components " in f" {statement} " for statement in selects)
+    assert any(" from component_edges " in f" {statement} " for statement in selects)
