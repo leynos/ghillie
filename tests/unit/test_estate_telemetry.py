@@ -104,17 +104,18 @@ def _assert_bounded_metrics(reader: InMemoryMetricReader) -> None:
     """Check labels and counts for the five requests and three mutations."""
     data = reader.get_metrics_data()
     assert data is not None
-    points = {
-        metric.name: list(metric.data.data_points)
-        for resource in data.resource_metrics
-        for scope in resource.scope_metrics
-        for metric in scope.metrics
-    }
+    [resource] = data.resource_metrics
+    [scope] = resource.scope_metrics
+    points = {metric.name: list(metric.data.data_points) for metric in scope.metrics}
     assert set(points) == {
-        f"ghillie.{scope}.{suffix}"
-        for scope in ("estate.http", "estate.mutation", "registry.sync")
-        for suffix in ("count", "duration")
-    } | {"ghillie.registry.repositories"}
+        "ghillie.estate.http.count",
+        "ghillie.estate.http.duration",
+        "ghillie.estate.mutation.count",
+        "ghillie.estate.mutation.duration",
+        "ghillie.registry.sync.count",
+        "ghillie.registry.sync.duration",
+        "ghillie.registry.repositories",
+    }
     assert len(points["ghillie.estate.http.count"]) == 5
     assert len(points["ghillie.estate.mutation.count"]) == 3
     for series in points.values():
