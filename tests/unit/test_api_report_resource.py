@@ -18,6 +18,7 @@ import falcon.testing
 import pytest
 
 from ghillie.api.app import AppDependencies, create_app
+from ghillie.api.gold.resources import ReportResource
 from ghillie.reporting.errors import ReportValidationError
 from ghillie.reporting.validation import ReportValidationIssue
 
@@ -271,3 +272,23 @@ class TestReportResource422:
         assert result.json["review_id"] == "rev-42", "wrong review_id"
         assert "issues" in result.json, "response should contain issues"
         assert result.json["code"] == "report_validation_failed", "wrong code"
+
+
+@pytest.mark.asyncio
+async def test_lookup_releases_connection_before_reporting() -> None:
+    """The service must be able to check out the only available connection."""
+    request = mock.MagicMock()
+    session = request.context.session
+    session.scalar = mock.AsyncMock(return_value="repo-abc")
+    transaction = session.begin.return_value
+
+    async def check_lookup_finished(repo_id: str) -> None:
+        """Check the transaction boundary when the service receives control."""
+        assert repo_id == "repo-abc"
+        transaction.__aexit__.assert_awaited_once_with(None, None, None)
+
+    service = mock.MagicMock()
+    service.run_for_repository = mock.AsyncMock(side_effect=check_lookup_finished)
+    resource = ReportResource(reporting_service=service)
+    await resource.on_post(request, mock.MagicMock(), owner="org", name="repo")
+    service.run_for_repository.assert_awaited_once_with("repo-abc")

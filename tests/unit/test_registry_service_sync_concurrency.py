@@ -25,6 +25,7 @@ from ghillie.common.slug import repo_slug
 from ghillie.registry import RegistrySyncError, RepositoryRegistryService
 from ghillie.registry import sync as sync_module
 from ghillie.silver.storage import Repository
+from tests import conftest
 from tests.unit.registry_service_sync_helpers import fetch_silver_repo
 
 if typ.TYPE_CHECKING:
@@ -36,19 +37,10 @@ if typ.TYPE_CHECKING:
     from ghillie.registry import SyncResult
 
 
-def _require_overlapping_transactions(
-    session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    """Skip unless the backend can run two write transactions at once.
-
-    SQLite serializes writers, so the interleaving these tests need surfaces as
-    a lock error rather than the constraint violation a Postgres deployment
-    sees. The suite prefers py-pglite Postgres and falls back to SQLite.
-    """
-    bind = session_factory.kw.get("bind")
-    dialect = getattr(bind, "dialect", None)
-    if dialect is None or dialect.name != "postgresql":
-        pytest.skip("overlapping write transactions need Postgres MVCC")
+def _require_overlapping_transactions() -> None:
+    """Both SQLite and PGlite serialize writers, even across TCP sockets."""
+    if conftest._external_postgres_url() is None:
+        pytest.skip("overlapping write transactions need external Postgres MVCC")
 
 
 async def _import_for_estate(
@@ -193,7 +185,7 @@ async def test_overlapping_syncs_adopt_an_unowned_row_once(
 ) -> None:
     """Two estates racing to adopt one unowned row leave it with one owner."""
     estate_a_id, estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
+    _require_overlapping_transactions()
     async with session_factory() as session, session.begin():
         session.add(
             Repository(
@@ -265,7 +257,7 @@ async def test_overlapping_syncs_of_one_estate_share_an_unowned_row(
     have rewritten ``estate_id``.
     """
     estate_a_id, _estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
+    _require_overlapping_transactions()
     await _import_for_estate(
         session_factory, wildside_catalogue_path, "estate-a", "same-estate-race"
     )
@@ -329,7 +321,7 @@ async def test_a_concurrent_enable_is_not_reflected_in_the_left_disabled_report(
     it never looked at: the preserve branch leaves ``ingestion_enabled`` alone.
     """
     estate_a_id, _estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
+    _require_overlapping_transactions()
     await _import_for_estate(
         session_factory, wildside_catalogue_path, "estate-a", "concurrent-enable"
     )
@@ -404,7 +396,7 @@ async def test_overlapping_syncs_across_both_phases_do_not_deadlock(
     Postgres would abort one of them.
     """
     estate_a_id, estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
+    _require_overlapping_transactions()
     alpha_id = await _seed_estate_naming(
         session_factory, estate_a_id, "leynos", "alpha"
     )
@@ -450,7 +442,7 @@ async def test_overlapping_syncs_insert_each_slug_once(
 ) -> None:
     """Two syncs racing to insert the same slugs create six rows, not twelve."""
     estate_a_id, estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
+    _require_overlapping_transactions()
     await _import_for_estate(
         session_factory, wildside_catalogue_path, "estate-a", "race-a"
     )

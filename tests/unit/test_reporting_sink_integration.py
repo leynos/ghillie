@@ -89,15 +89,15 @@ class TestReportingServiceSinkIntegration:
         assert report is not None, "Report should be generated without a sink"
 
     @pytest.mark.asyncio
-    async def test_generate_report_skips_sink_when_repository_deleted(
+    async def test_generate_report_skips_sink_when_repository_missing(
         self,
         session_factory: async_sessionmaker[AsyncSession],
         writer: RawEventWriter,
         transformer: RawEventTransformer,
         tmp_path: Path,
     ) -> None:
-        """Sink write is skipped when the repository is deleted."""
-        from sqlalchemy import delete as sa_delete
+        """A missing repository at sink lookup must not lose the report."""
+        from unittest import mock
 
         from ghillie.silver import Repository
 
@@ -123,17 +123,24 @@ class TestReportingServiceSinkIntegration:
             window_end=dt.datetime(2024, 7, 8, tzinfo=dt.UTC),
         )
 
-        # Delete the repository so _write_to_sink cannot look it up.
-        async with session_factory() as session, session.begin():
-            await session.execute(sa_delete(Repository).where(Repository.id == repo_id))
+        # Keep the report foreign key valid. Only the later sink lookup
+        # observes a missing repository, after the report has committed.
+        original_get = session_factory.class_.get
 
-        # generate_report should succeed; the sink write is silently skipped.
-        report = await service.generate_report(
-            repository_id=repo_id,
-            window_start=dt.datetime(2024, 7, 1, tzinfo=dt.UTC),
-            window_end=dt.datetime(2024, 7, 8, tzinfo=dt.UTC),
-            bundle=bundle,
-        )
+        async def get(session: AsyncSession, entity: type, key: str) -> object:
+            """Hide the repository but load the persisted report normally."""
+            if entity is Repository:
+                assert key == repo_id
+                return None
+            return await original_get(session, entity, key)
+
+        with mock.patch.object(session_factory.class_, "get", get):
+            report = await service.generate_report(
+                repository_id=repo_id,
+                window_start=dt.datetime(2024, 7, 1, tzinfo=dt.UTC),
+                window_end=dt.datetime(2024, 7, 8, tzinfo=dt.UTC),
+                bundle=bundle,
+            )
         assert report is not None, "Report should still be generated"
 
         reports_dir = tmp_path / "reports"

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from ghillie.bronze import init_bronze_storage
 from ghillie.catalogue import init_catalogue_storage
@@ -74,7 +75,7 @@ def _should_use_pglite() -> bool:
     """Return True when tests should run against py-pglite Postgres."""
     if _external_postgres_url() is not None:
         return False
-    target = os.getenv("GHILLIE_TEST_DB", "pglite").lower()
+    target = os.getenv("GHILLIE_TEST_DB", "auto").lower()
     return target != "sqlite" and _PGLITE_AVAILABLE
 
 
@@ -90,6 +91,10 @@ async def worker_pglite_url(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> typ.AsyncIterator[str | None]:
     """Share a server per worker while keeping pools local to each test loop."""
+    required = os.getenv("GHILLIE_TEST_DB", "").lower() == "pglite"
+    if required and not _PGLITE_AVAILABLE:
+        message = "GHILLIE_TEST_DB=pglite requires py-pglite"
+        raise RuntimeError(message)
     if not _should_use_pglite():
         yield None
         return
@@ -109,9 +114,11 @@ async def worker_pglite_url(
             # the first test's setup budget if reconnection stalls.
             async with asyncio.timeout(5):
                 await _probe_worker(url)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             # Only initial availability may trigger fallback. A failed reset
             # during a test must surface instead of silently changing backend.
+            if required:
+                raise
             stack.close()
             log_warning(
                 logger, "py-pglite unavailable, falling back to SQLite", exc_info=exc
@@ -148,9 +155,12 @@ def _close_local_socket(connection: AdaptedConnection, _record: object) -> None:
     connection.driver_connection.terminate()
 
 
-def _local_engine(url: str) -> AsyncEngine:
+def _local_engine(url: str, *, pooled: bool = False) -> AsyncEngine:
     """Terminate bridge sockets promptly when closing a local pool."""
-    engine = create_async_engine(url)
+    # The loopback bridge cannot negotiate TLS. External URLs keep their defaults.
+    engine = create_async_engine(
+        url, poolclass=None if pooled else NullPool, connect_args={"ssl": False}
+    )
     event.listen(engine.sync_engine, "close", _close_local_socket)
     return engine
 
@@ -166,9 +176,17 @@ async def _probe_worker(url: str) -> None:
             await engine.dispose()
 
 
-async def _reset_postgres(url: str, *, local: bool = False) -> AsyncEngine:
+async def _reset_postgres(
+    url: str, *, local: bool = False, pooled: bool = False
+) -> AsyncEngine:
     """Rebuild the public schema in a database exclusive to this worker."""
-    engine = _local_engine(url) if local else create_async_engine(url)
+    # Synchronous tests use separate asyncio.run calls for seed and read.
+    # An asyncpg connection must never cross those event loops.
+    engine = (
+        _local_engine(url, pooled=pooled)
+        if local
+        else create_async_engine(url, poolclass=NullPool)
+    )
     try:
         async with engine.begin() as connection:
             await connection.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
@@ -195,13 +213,18 @@ async def _setup_sqlite(tmp_path: Path) -> AsyncEngine:
 async def session_factory(
     tmp_path: Path,
     worker_pglite_url: str | None,
+    request: pytest.FixtureRequest,
 ) -> typ.AsyncIterator[async_sessionmaker[AsyncSession]]:
     """Yield a fresh async session factory for the configured test database."""
     external_url = _external_postgres_url()
     if external_url is not None:
         engine = await _setup_external_postgres(external_url)
     elif worker_pglite_url is not None:
-        engine = await _reset_postgres(worker_pglite_url, local=True)
+        engine = await _reset_postgres(
+            worker_pglite_url,
+            local=True,
+            pooled=pytest_asyncio.is_async_test(request.node),
+        )
     else:
         engine = await _setup_sqlite(tmp_path)
 

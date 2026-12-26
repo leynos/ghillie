@@ -1223,6 +1223,19 @@ stay isolated.
 
 ### Database backend selection
 
+Ghillie pins [Phlump](https://github.com/leynos/phlump), a fork of py-pglite,
+in the development environment. Its bridge accepts new connections while old
+sockets close. Only the local loopback connection disables TLS. PGlite
+serializes transactions, so tests that require overlapping writers run only
+against an explicitly selected external Postgres instance.
+
+To require PGlite and fail on any startup or reconnect error, run the same
+check as CI with Node.js and npm installed.
+
+```bash
+GHILLIE_TEST_DB=pglite uv run pytest -q tests/unit/test_conftest_external_postgres.py -k worker_reuses_server
+```
+
 Force SQLite for faster local iteration:
 
 ```bash

@@ -129,6 +129,10 @@ async def test_worker_reuses_server_but_resets_schema(
     attempt: int,
 ) -> None:
     """A committed table must disappear between uses of the same server."""
+    if os.getenv("GHILLIE_TEST_DB", "").lower() == "pglite":
+        assert worker_server is not None, (
+            "explicit PGlite selection fell back to SQLite"
+        )
     async with session_factory() as session:
         engine = session.bind
         assert isinstance(engine, AsyncEngine)

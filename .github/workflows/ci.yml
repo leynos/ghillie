@@ -90,6 +90,16 @@ jobs:
       - name: Run typechecker
         run: make typecheck
 
+      - name: Verify PGlite reconnects and per-test isolation
+        env:
+          GHILLIE_TEST_DB: pglite
+        run: uv run pytest -q tests/unit/test_conftest_external_postgres.py -k worker_reuses_server
+
+      - name: Exercise adoption with independent reader and writer sessions
+        env:
+          GHILLIE_TEST_DB: sqlite
+        run: uv run pytest -q tests/unit/test_registry_service_sync_adoption.py
+
       # Coverage is generated here only for pull requests, and ratcheted
       # against the baseline coverage-main.yml writes on main; nothing here
       # talks to CodeScene. A push-triggered run would write a second

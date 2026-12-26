@@ -195,6 +195,14 @@ async def test_removal_path_does_not_count_a_row_an_operator_disabled(
     )
 
 
+@pytest.fixture
+def independent_sessions(worker_pglite_url: str | None) -> None:
+    """Require a writer that can commit while the losing session reads."""
+    if worker_pglite_url is not None:
+        pytest.skip("PGlite serializes the winner behind the open reader")
+
+
+@pytest.mark.usefixtures("independent_sessions")
 @pytest.mark.asyncio
 async def test_sync_reports_conflict_when_adoption_loses_a_race(
     session_factory: async_sessionmaker[AsyncSession],
@@ -251,6 +259,7 @@ async def test_sync_reports_conflict_when_adoption_loses_a_race(
     assert repo.estate_id == estate_b_id, "The winner's claim must stand"
 
 
+@pytest.mark.usefixtures("independent_sessions")
 @pytest.mark.asyncio
 async def test_sync_continues_after_losing_a_claim_to_its_own_estate(
     session_factory: async_sessionmaker[AsyncSession],
