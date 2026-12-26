@@ -159,7 +159,11 @@ class CatalogueImporter:
 
             project_index = await reconcile_projects(session, estate, catalogue, result)
             component_index = await reconcile_components(
-                session, project_index, estate.id, catalogue, result
+                session,
+                project_index,
+                estate_id=estate.id,
+                catalogue=catalogue,
+                result=result,
             )
             await reconcile_edges(session, component_index, catalogue, result)
 

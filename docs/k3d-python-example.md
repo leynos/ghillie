@@ -172,7 +172,16 @@ def main() -> None:
 
     print("\n--- creating k3d cluster ---")
     run(
-        ["k3d", "cluster", "create", cluster, "--agents", str(cfg.agents), "--port", port_mapping],
+        [
+            "k3d",
+            "cluster",
+            "create",
+            cluster,
+            "--agents",
+            str(cfg.agents),
+            "--port",
+            port_mapping,
+        ],
     )
 
     # Use a dedicated kubeconfig for this cluster (avoid polluting ~/.kube/config).
@@ -187,21 +196,51 @@ def main() -> None:
     run(["kubectl", "create", "namespace", namespace], env=kube_env)
 
     print("\n--- adding helm repos ---")
-    run(["helm", "repo", "add", "cnpg", "https://cloudnative-pg.github.io/charts", "--force-update"], env=kube_env)
-    run(["helm", "repo", "add", "bitnami", "https://charts.bitnami.com/bitnami", "--force-update"], env=kube_env)
+    run(
+        [
+            "helm",
+            "repo",
+            "add",
+            "cnpg",
+            "https://cloudnative-pg.github.io/charts",
+            "--force-update",
+        ],
+        env=kube_env,
+    )
+    run(
+        [
+            "helm",
+            "repo",
+            "add",
+            "bitnami",
+            "https://charts.bitnami.com/bitnami",
+            "--force-update",
+        ],
+        env=kube_env,
+    )
     run(["helm", "repo", "update"], env=kube_env)
 
     print("\n--- installing CNPG operator ---")
     run(
         [
-            "helm", "upgrade", "--install", cfg.cnpg_release, "cnpg/cloudnative-pg",
-            "--namespace", cfg.cnpg_namespace, "--create-namespace",
-            "--wait", "--timeout", "10m",
+            "helm",
+            "upgrade",
+            "--install",
+            cfg.cnpg_release,
+            "cnpg/cloudnative-pg",
+            "--namespace",
+            cfg.cnpg_namespace,
+            "--create-namespace",
+            "--wait",
+            "--timeout",
+            "10m",
         ],
         env=kube_env,
     )
 
-    print("\n--- creating a small Postgres cluster via CNPG (in the unique namespace) ---")
+    print(
+        "\n--- creating a small Postgres cluster via CNPG (in the unique namespace) ---"
+    )
     pg_name = f"pg-{suffix}"
     pg_manifest = textwrap.dedent(f"""\
         apiVersion: postgresql.cnpg.io/v1
@@ -225,8 +264,15 @@ def main() -> None:
     print("\n--- waiting for CNPG app secret (connection info) ---")
     run(
         [
-            "kubectl", "wait", "--for=condition=Ready", "pod", "-l",
-            f"cnpg.io/cluster={pg_name}", "-n", namespace, "--timeout=10m",
+            "kubectl",
+            "wait",
+            "--for=condition=Ready",
+            "pod",
+            "-l",
+            f"cnpg.io/cluster={pg_name}",
+            "-n",
+            namespace,
+            "--timeout=10m",
         ],
         env=kube_env,
     )
@@ -244,12 +290,25 @@ def main() -> None:
 
     print("\n--- installing Valkey via Helm ---")
     valkey_args = [
-        "helm", "upgrade", "--install", cfg.valkey_release, "bitnami/valkey",
-        "--namespace", namespace, "--wait", "--timeout", "10m",
+        "helm",
+        "upgrade",
+        "--install",
+        cfg.valkey_release,
+        "bitnami/valkey",
+        "--namespace",
+        namespace,
+        "--wait",
+        "--timeout",
+        "10m",
     ]
     if cfg.valkey_auth_enabled:
         # gitleaks:allow - example uses a placeholder env var in docs.
-        valkey_args += ["--set", "auth.enabled=true", "--set", f"auth.password={valkey_password}"]
+        valkey_args += [
+            "--set",
+            "auth.enabled=true",
+            "--set",
+            f"auth.password={valkey_password}",
+        ]
     else:
         valkey_args += ["--set", "auth.enabled=false"]
 
@@ -258,11 +317,23 @@ def main() -> None:
     print("\n--- installing the app chart ---")
     # Pass additional values via HELM_ARGS, e.g.
     #   HELM_ARGS="--values ./dev-values.yaml --set image.tag=local"
-    extra = shlex.split(os.environ.get("HELM_ARGS", "").strip()) if os.environ.get("HELM_ARGS") else []
+    extra = (
+        shlex.split(os.environ.get("HELM_ARGS", "").strip())
+        if os.environ.get("HELM_ARGS")
+        else []
+    )
     run(
         [
-            "helm", "upgrade", "--install", cfg.app_release, cfg.app_chart,
-            "--namespace", namespace, "--wait", "--timeout", "10m",
+            "helm",
+            "upgrade",
+            "--install",
+            cfg.app_release,
+            cfg.app_chart,
+            "--namespace",
+            namespace,
+            "--wait",
+            "--timeout",
+            "10m",
             *extra,
         ],
         env=kube_env,
@@ -272,7 +343,11 @@ def main() -> None:
 
     print("\n--- creating ingress (Traefik) for the app service ---")
     # Infer the service port (first port on the Service).
-    svc_json = run(["kubectl", "get", "svc", svc_name, "-n", namespace, "-o", "json"], env=kube_env, capture=True)
+    svc_json = run(
+        ["kubectl", "get", "svc", svc_name, "-n", namespace, "-o", "json"],
+        env=kube_env,
+        capture=True,
+    )
     svc = json.loads(svc_json)
     svc_port = int(svc["spec"]["ports"][0]["port"])
 
@@ -303,7 +378,10 @@ def main() -> None:
     print(f"Cluster:     {cluster}")
     print(f"KUBECONFIG:  {kubeconfig_path}")
     print(f"URL:         http://127.0.0.1:{port}/")
-    print("\nTip: to inspect what's running:\n  kubectl -n %s get all,ingress,secret\n" % namespace)
+    print(
+        "\nTip: to inspect what's running:\n  kubectl -n %s get all,ingress,secret\n"
+        % namespace
+    )
 
 
 if __name__ == "__main__":

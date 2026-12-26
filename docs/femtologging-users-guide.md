@@ -197,6 +197,7 @@ class Collector:
         # Runs inside the FemtoLogger worker thread
         self.records.append((logger, level, message))
 
+
 collector = Collector()
 logger.add_handler(collector)
 ```
@@ -327,7 +328,9 @@ builder = (
         .with_filters(["info_only"])
         .with_propagate(False),
     )
-    .with_root_logger(LoggerConfigBuilder().with_level("WARNING").with_handlers(["console"]))
+    .with_root_logger(
+        LoggerConfigBuilder().with_level("WARNING").with_handlers(["console"])
+    )
 )
 
 builder.build_and_init()
@@ -384,6 +387,7 @@ builder.build_and_init()
 ```python
 def json_formatter(record: dict[str, object]) -> str:
     import json
+
     return json.dumps(
         {
             "logger": record["logger"],
@@ -392,6 +396,7 @@ def json_formatter(record: dict[str, object]) -> str:
         },
         separators=(",", ":"),
     )
+
 
 stream = StreamHandlerBuilder.stdout().with_formatter(json_formatter).build()
 ```

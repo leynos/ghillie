@@ -267,11 +267,13 @@ providers:
        @classmethod
        def timeout(cls) -> OpenAIAPIError: ...
 
+
    class OpenAIResponseShapeError(RuntimeError):
        @classmethod
        def missing(cls, field: str) -> OpenAIResponseShapeError: ...
        @classmethod
        def invalid_json(cls, content: str) -> OpenAIResponseShapeError: ...
+
 
    class OpenAIConfigError(RuntimeError):
        @classmethod
@@ -301,6 +303,7 @@ providers:
    ```python
    SYSTEM_PROMPT: str = """..."""
 
+
    def build_user_prompt(evidence: RepositoryEvidenceBundle) -> str: ...
    ```
 
@@ -313,6 +316,7 @@ providers:
        highlights: list[str] = []
        risks: list[str] = []
        next_steps: list[str] = []
+
 
    class OpenAIStatusModel:
        def __init__(
