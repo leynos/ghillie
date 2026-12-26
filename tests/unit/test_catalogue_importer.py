@@ -16,6 +16,7 @@ from ghillie.catalogue import (
     Component,
     ComponentEdgeRecord,
     ComponentRecord,
+    Estate,
     ProjectRecord,
     Repository,
     RepositoryRecord,
@@ -44,7 +45,10 @@ def session_factory(tmp_path: Path) -> typ.Iterator[async_sessionmaker[AsyncSess
 def _count_rows(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> tuple[int, int, int, int]:
+    """Return the row counts for projects, components, edges and repositories."""
+
     async def _inner() -> tuple[int, int, int, int]:
+        """Count the catalogue rows in a fresh session."""
         async with session_factory() as session:
             projects = (await session.scalars(select(ProjectRecord))).all()
             components = (await session.scalars(select(ComponentRecord))).all()
@@ -58,6 +62,7 @@ def _count_rows(
 def test_importer_populates_and_idempotent(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
+    """Check the first import populates rows and a repeat import is skipped."""
     importer = CatalogueImporter(
         session_factory, estate_key="demo", estate_name="Demo Estate"
     )
@@ -114,6 +119,7 @@ def test_importer_populates_and_idempotent(
 def test_importer_allows_same_commit_per_estate(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
+    """Check two estates can import the same commit SHA."""
     importer_a = CatalogueImporter(session_factory, estate_key="alpha")
     importer_b = CatalogueImporter(session_factory, estate_key="beta")
 
@@ -132,6 +138,7 @@ def test_importer_allows_same_commit_per_estate(
     assert second.skipped is False
 
     async def _count_imports() -> int:
+        """Count the catalogue import records."""
         async with session_factory() as session:
             count = await session.scalar(
                 select(func.count()).select_from(CatalogueImportRecord)
@@ -145,6 +152,7 @@ def test_importer_allows_same_commit_per_estate(
 def test_importer_rolls_back_on_invalid_catalogue(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
+    """Check an invalid catalogue leaves existing rows unchanged."""
     importer = CatalogueImporter(session_factory, estate_key="demo")
     asyncio.run(
         importer.import_path(
@@ -175,6 +183,7 @@ projects:
 def test_importer_updates_and_prunes(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
+    """Check an updated catalogue updates and prunes existing rows."""
     importer = CatalogueImporter(session_factory, estate_key="demo")
 
     initial = tmp_path / "catalogue-v1.yaml"
@@ -234,6 +243,7 @@ projects:
     assert final_counts == (1, 1, 0, 1)
 
     async def _check_branch() -> str:
+        """Return the default branch of the stored repository record."""
         async with session_factory() as session:
             repo = await session.scalar(select(RepositoryRecord))
             assert repo is not None
@@ -311,6 +321,7 @@ def test_importer_persists_noise_configuration(
     session_factory: async_sessionmaker[AsyncSession],
     tmp_path: Path,
 ) -> None:
+    """Check noise configuration is persisted and updated on re-import."""
     # Arrange
     importer = CatalogueImporter(session_factory, estate_key="noise-test")
     toggles_v1 = {
@@ -356,9 +367,11 @@ def test_importer_persists_noise_configuration(
 def test_ensure_repository_normalises_documentation_paths(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
+    """Check duplicate documentation paths are dropped in first-seen order."""
     importer = CatalogueImporter(session_factory)
 
     async def _create_repo(doc_paths: list[str]) -> RepositoryRecord:
+        """Ensure a repository is stored for the component with ``doc_paths``."""
         async with session_factory() as session, session.begin():
             repo_index: dict[str, RepositoryRecord] = {}
             component = Component(
@@ -379,22 +392,24 @@ def test_ensure_repository_normalises_documentation_paths(
             return repository
 
     repository = asyncio.run(
-        _create_repo(["docs/roadmap.md", "docs/adr/", "docs/adr/"])
+        _create_repo(["docs/roadmap.md", "docs/adrs/", "docs/adrs/"])
     )
     assert repository.documentation_paths == [
         "docs/roadmap.md",
-        "docs/adr/",
+        "docs/adrs/",
     ], "documentation_paths should preserve first-seen order and drop duplicates"
 
 
 def test_ensure_repository_updates_documentation_paths(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
+    """Check ensuring an existing repository updates its documentation paths."""
     importer = CatalogueImporter(session_factory)
 
     async def _create_and_update_repo() -> tuple[
         CatalogueImportResult, CatalogueImportResult, list[str]
     ]:
+        """Ensure a repository, change its paths, then ensure it again."""
         async with session_factory() as session, session.begin():
             repo_index: dict[str, RepositoryRecord] = {}
             component = Component(
@@ -403,7 +418,7 @@ def test_ensure_repository_updates_documentation_paths(
                 repository=Repository(
                     owner="org",
                     name="alpha",
-                    documentation_paths=["docs/adr/"],
+                    documentation_paths=["docs/adrs/"],
                 ),
             )
             first_result = CatalogueImportResult("default", None)
@@ -416,7 +431,7 @@ def test_ensure_repository_updates_documentation_paths(
             assert component.repository is not None
             component.repository.documentation_paths = [
                 "docs/roadmap.md",
-                "docs/adr/",
+                "docs/adrs/",
             ]
             second_result = CatalogueImportResult("default", None)
             importer._ensure_repository(session, repo_index, component, second_result)
@@ -430,13 +445,14 @@ def test_ensure_repository_updates_documentation_paths(
     assert second.repositories_updated == 1
     assert stored_paths == [
         "docs/roadmap.md",
-        "docs/adr/",
+        "docs/adrs/",
     ], "documentation_paths should update to the new normalized order"
 
 
 def test_prune_respects_other_estates(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
+    """Check pruning one estate keeps a repository used by another estate."""
     importer_a = CatalogueImporter(session_factory, estate_key="alpha")
     importer_b = CatalogueImporter(session_factory, estate_key="beta")
 
@@ -497,6 +513,7 @@ projects:
     asyncio.run(importer_a.import_path(catalogue_a_v2, commit_sha="a2"))
 
     async def _repo_usage() -> tuple[int, int]:
+        """Count repositories and components linked to a repository."""
         async with session_factory() as session:
             repos = (await session.scalars(select(RepositoryRecord))).all()
             components = (
@@ -511,3 +528,88 @@ projects:
     repo_count, component_with_repo = asyncio.run(_repo_usage())
     assert repo_count == 1
     assert component_with_repo == 1
+
+
+def test_importer_dry_run_leaves_no_rows(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """D20: a dry run reports counts after flushing, then rolls back."""
+    importer = CatalogueImporter(
+        session_factory, estate_key="dry", estate_name="Dry Estate"
+    )
+
+    result = asyncio.run(
+        importer.import_path(
+            Path("examples/wildside-catalogue.yaml"),
+            commit_sha="dry123",
+            dry_run=True,
+        )
+    )
+
+    assert result.projects_created == EXPECTED_PROJECTS, "dry run should count projects"
+    assert result.components_created == EXPECTED_COMPONENTS, (
+        "dry run should count components"
+    )
+    assert result.repositories_created == EXPECTED_REPOS, (
+        "dry run should count repositories"
+    )
+    assert result.edges_created == EXPECTED_EDGES, "dry run should count edges"
+    assert _count_rows(session_factory) == (0, 0, 0, 0), "dry run should leave no rows"
+
+    async def _persistence() -> tuple[int, int]:
+        """Count the persisted estates and catalogue import records."""
+        async with session_factory() as session:
+            estates = (await session.scalars(select(Estate))).all()
+            imports = (await session.scalars(select(CatalogueImportRecord))).all()
+            return len(estates), len(imports)
+
+    assert asyncio.run(_persistence()) == (0, 0), (
+        "dry run should not persist the estate or its import record"
+    )
+
+
+def test_importer_keeps_the_estate_description_on_rename(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """D18: catalogues carry no description, so a rename must not clear one."""
+    importer = CatalogueImporter(
+        session_factory, estate_key="demo", estate_name="First Name"
+    )
+    asyncio.run(
+        importer.import_path(
+            Path("examples/wildside-catalogue.yaml"), commit_sha="first"
+        )
+    )
+
+    async def _set_description() -> None:
+        """Set a description the catalogue itself never carries."""
+        async with session_factory() as session, session.begin():
+            estate = await session.scalar(select(Estate).where(Estate.key == "demo"))
+            assert estate is not None, (
+                "estate should exist before setting its description"
+            )
+            estate.description = "Maintained outside the catalogue"
+
+    asyncio.run(_set_description())
+
+    renamed = CatalogueImporter(
+        session_factory, estate_key="demo", estate_name="Second Name"
+    )
+    asyncio.run(
+        renamed.import_path(
+            Path("examples/wildside-catalogue.yaml"), commit_sha="second"
+        )
+    )
+
+    async def _read_estate() -> Estate:
+        """Reload the estate the test has been importing into."""
+        async with session_factory() as session:
+            estate = await session.scalar(select(Estate).where(Estate.key == "demo"))
+            assert estate is not None, "estate should exist after the rename"
+            return estate
+
+    estate = asyncio.run(_read_estate())
+    assert estate.name == "Second Name", "rename should update the name"
+    assert estate.description == "Maintained outside the catalogue", (
+        "rename should keep the description"
+    )

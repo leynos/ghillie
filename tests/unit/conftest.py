@@ -30,6 +30,7 @@ from tests.fixtures.specs import (
     RepositoryParams,
 )
 from tests.helpers.event_builders import commit_envelope
+from tests.unit.estate_test_helpers import build_registry, build_service
 from tests.unit.project_evidence_helpers import (
     _import_wildside,
     create_project_report,
@@ -44,6 +45,7 @@ from tests.unit.project_evidence_helpers import (
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from ghillie.estate.service import EstateManagementService
     from ghillie.gold.storage import Report
 
 # Re-export specs so existing ``from tests.unit.conftest import ...`` lines
@@ -69,6 +71,7 @@ __all__ = [
 
 
 def _find_repo_root(start: Path) -> Path:
+    """Return the nearest directory at or above ``start`` with pyproject.toml."""
     for parent in (start, *start.parents):
         if (parent / "pyproject.toml").exists():
             return parent
@@ -98,6 +101,7 @@ def create_repo(session_factory: async_sessionmaker[AsyncSession]) -> CreateRepo
         *,
         spec: RepositoryCreateSpec | None = None,
     ) -> None:
+        """Insert a repository row with the given owner, name and spec."""
         create_spec = spec or RepositoryCreateSpec()
         async with session_factory() as session, session.begin():
             repo = Repository(
@@ -108,6 +112,7 @@ def create_repo(session_factory: async_sessionmaker[AsyncSession]) -> CreateRepo
                 estate_id=create_spec.estate_id,
                 catalogue_repository_id=create_spec.catalogue_repository_id,
                 documentation_paths=list(create_spec.documentation_paths or ()),
+                last_synced_at=create_spec.last_synced_at,
             )
             session.add(repo)
 
@@ -119,6 +124,7 @@ def fetch_repo(session_factory: async_sessionmaker[AsyncSession]) -> FetchRepoFn
     """Return a factory for fetching repositories by owner/name."""
 
     async def _fetch(owner: str, name: str) -> Repository | None:
+        """Return the repository with the given owner and name, or None."""
         async with session_factory() as session:
             return await session.scalar(
                 select(Repository).where(
@@ -263,6 +269,23 @@ async def setup_test_repository_with_event(
     )
     await transformer.process_pending()
     return await get_repo_id(session_factory, test_spec.owner, test_spec.name)
+
+
+@pytest.fixture
+def registry(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> RepositoryRegistryService:
+    """Build a registry service over the shared test database."""
+    return build_registry(session_factory)
+
+
+@pytest.fixture
+def service(
+    session_factory: async_sessionmaker[AsyncSession],
+    registry: RepositoryRegistryService,
+) -> EstateManagementService:
+    """Build the estate service under test."""
+    return build_service(session_factory, registry)
 
 
 @pytest_asyncio.fixture

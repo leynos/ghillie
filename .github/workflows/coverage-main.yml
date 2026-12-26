@@ -7,7 +7,7 @@ name: Coverage (main)
 # baseline: caches saved on main are readable by every pull-request run,
 # so the baseline written here is the one each pull request is compared
 # against, and ci.yml's generate-coverage selection has to match the one
-# below field for field. tests/workflow_contracts holds that shape.
+# below field for field. `make test-workflow-contracts` holds that shape.
 #
 # workflow_dispatch lets the upload be re-run on demand, because merges
 # made by the automerge workflow's GITHUB_TOKEN fire no push event.
@@ -58,10 +58,15 @@ jobs:
           python-version: '3.14'
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.1.0
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install Makefile parser
+        uses: leynos/shared-actions/.github/actions/install-makeutil@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          version: '0.1.2'
 
       - name: Generate coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@3822201c597078a5ed1939bdf067fe06a3d78a9d
+        uses: leynos/shared-actions/.github/actions/generate-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           language: python
           python-source: ./ghillie
@@ -83,7 +88,7 @@ jobs:
         # The token goes in only as the input: the uploader is a composite
         # action, and a step `env` would reach every action nested in it.
         if: steps.codescene-token.outputs.available == 'true' && github.ref == 'refs/heads/main'
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@3822201c597078a5ed1939bdf067fe06a3d78a9d
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           format: cobertura
           path: coverage.xml

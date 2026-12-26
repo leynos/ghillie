@@ -412,7 +412,7 @@ CREATE TABLE github_ingestion_offsets (
 - A minimal Silver staging table, `event_facts`, reuses the Bronze declarative
   base. `RawEventTransformer` copies Bronze payloads into `event_facts`, marks
   `transform_state` as processed, and verifies on reprocessing that the stored
-  payload matches. This satisfies the Task 1.2.a requirement that re-running
+  payload matches. This satisfies the Task 1.2.1 requirement that re-running
   transforms produces identical Silver outputs.
 
 ### 3.2 Silver: core tables
@@ -1220,7 +1220,7 @@ A few practical constraints you’ll want to bake into the design up front:
 - disable ingestion for some repos,
 - or scale Dramatiq workers horizontally.
 
-### 9.1 Catalogue importer and reconciliation (Phase 1.1.b)
+### 9.1 Catalogue importer and reconciliation (Task 1.1.2)
 
 The catalogue importer materializes the YAML catalogue into `estates`,
 `projects`, `components`, `component_edges`, and `repositories`. It runs inside
@@ -1233,7 +1233,7 @@ actor (`import_catalogue_job`) executes the importer asynchronously, and a
 `GitCatalogueWatcher` polls `git rev-parse` to enqueue new imports whenever the
 catalogue repository's HEAD moves.
 
-### 9.2 Repository discovery and registration (Phase 1.3.a)
+### 9.2 Repository discovery and registration (Task 1.3.1)
 
 The `RepositoryRegistryService` bridges the catalogue domain with the Silver
 layer by synchronizing catalogue repositories into the Silver `repositories`
@@ -1252,13 +1252,60 @@ controls.
 
 1. Load catalogue `RepositoryRecord` entries for an estate via component
    definitions.
-2. Match Silver repositories by slug (`owner/name`).
-3. Upsert: create new Silver rows or update existing ones with catalogue
-   metadata.
-4. Deactivate: repositories removed from catalogue have `ingestion_enabled` set
+2. Load Silver rows owned by the estate, unowned rows, and rows whose slug the
+   catalogue names, so rows owned by another estate are seen.
+3. Match Silver repositories by slug (`owner/name`).
+4. Upsert: create new Silver rows or update existing ones with catalogue
+   metadata. Catalogue metadata (branch, documentation paths, link) is always
+   refreshed; `ingestion_enabled` is decided separately.
+5. Deactivate: repositories removed from catalogue have `ingestion_enabled` set
    to `False` (soft disable, no deletion).
-5. Ad hoc repositories created by the Silver transformer default to
+6. Ad hoc repositories created by the Silver transformer default to
    `ingestion_enabled=False` to prevent uncontrolled event processing.
+
+**Ingestion ownership:**
+
+`ghillie.registry.policy` decides the ingestion flag, and sync writes it only
+when the decision differs from the stored value. The rules are recorded in
+[ADR-005](adrs/adr-0005-registry-sync-preserves-operator-ingestion-toggles.md):
+
+| Row state               | Catalogue state   | Transition            |
+| ----------------------- | ----------------- | --------------------- |
+| absent                  | present, active   | `ADOPT` (enabled)     |
+| absent                  | present, inactive | `ADOPT` (disabled)    |
+| unlinked, this estate   | present           | `ADOPT`               |
+| linked, this estate     | present, active   | `PRESERVE`            |
+| linked, this estate     | present, inactive | `DISABLE_INACTIVE`    |
+| linked, this estate     | absent            | `DISABLE_REMOVED`     |
+| unlinked, this estate   | absent            | `PRESERVE`            |
+| owned by another estate | present           | `CONFLICT` (reported) |
+| owned by another estate | absent            | `CONFLICT` (silent)   |
+
+A linked row of the estate is never moved from disabled to enabled by sync.
+`SyncResult.repositories_conflicted` names catalogue slugs that another estate
+owns, and `repositories_left_disabled` previews (first 100) the active
+catalogue repositories whose linked row was disabled in the view the sync
+loaded and that the sync left disabled, with a count across the estate in
+`repositories_left_disabled_count`. The preview and count observe that view
+plus the sync's own writes rather than re-reading committed state, so a toggle
+another writer commits after the load is not seen and is not overwritten. Two
+paths reload a single row from committed state to judge ownership: a lost
+adoption claim and a lost owner/name insert race. A row reloaded that way is
+reported from the reloaded state, so a toggle committed before the reload can
+be seen, and a row it makes enabled is not reported as left disabled. They say
+that ingestion is off, not why: a row can have been disabled by an operator or
+by an earlier removal. `repositories_deactivated` counts only removed rows that
+this sync turned from enabled to disabled, so a removed row an operator had
+already disabled is not counted again.
+
+`sync_from_catalogue(estate_key, dry_run=True)` runs the same projection inside
+its transaction and rolls it back, returning the counts it would have produced.
+
+Sync decides each repository's ingestion flag through the policy and refreshes
+other metadata; `ghillie.registry.storage` performs the Silver writes at that
+seam. The adoption claim, the guarded removal, and the insert that ignores an
+owner/name conflict each return an explicit outcome, so sync can tell its own
+change from another writer's and avoid counting a change it did not make.
 
 **Usage:**
 
@@ -1282,18 +1329,18 @@ ______________________________________________________________________
 
 This design provides concrete implementations for:
 
-- **Task 1.2.a – Bronze raw event store**: `raw_events` schema,
+- **Task 1.2.1 – Bronze raw event store**: `raw_events` schema,
   `github_ingestion_offsets`, `persist_raw_event`.
-- **Task 1.2.b – Silver entity tables**: `repositories`, `commits`,
+- **Task 1.2.2 – Silver entity tables**: `repositories`, `commits`,
   `pull_requests`, `issues`, `documentation_changes`, plus transformers.
-- **Task 1.2.c – Gold report metadata schema**: `reports`, `report_projects`,
+- **Task 1.2.3 – Gold report metadata schema**: `reports`, `report_projects`,
   and `report_coverage` tables with scope-aware constraints.
 - **Task 1.3 – GitHub ingestion service**: Granian/Falcon API (for Concordat),
   async Dramatiq pollers for GitHub.
 - **Task 4.1 – Concordat CloudEvents ingestion**: `CloudEvent` msgspec struct
   and `/ingest/concordat` endpoint.
 
-### 10.1 Gold report metadata schema (Phase 1.2.c)
+### 10.1 Gold report metadata schema (Task 1.2.3)
 
 The Gold layer now persists report metadata separately from event ingestion:
 

@@ -82,7 +82,15 @@ When implementing changes, adhere to the following testing procedures:
   - For Python files:
     - **Testing:** Passes all relevant unit and behavioural tests according to
       the guidelines above (run `make test` to verify).
-    - **Linting:** Passes lint checks (`make lint`).
+    - **Linting:** Passes `make lint`, including Hecate, Ruff, and blocking
+      Skylos dead-code detection. Investigate every Skylos finding and remove
+      genuine dead code. For a verified false positive, prefer a precise,
+      reasoned entry-point rule in `[tool.skylos.dead_code]`; use
+      `make skylos-allow SYMBOL=name REASON="verified runtime caller"` only
+      when an entry-point rule cannot describe the dynamic boundary. `SYMBOL`
+      and `REASON` must each contain non-whitespace text; retain the verified
+      caller rationale in the reviewing change. The helper serializes updates
+      through its ignored repository-local lock file.
     - **Formatting:** Adheres to formatting standards (run `make check-fmt` to
       verify, use `make fmt` to apply formatting).
     - **Typechecking:** Passes type checking (`make typecheck`).
@@ -149,44 +157,6 @@ When implementing changes, adhere to the following testing procedures:
 - Use GitHub-flavoured Markdown footnotes (`[^1]`) for references and
   footnotes.
 
-## Additional tooling
-
-The following tooling is available in this environment:
-
-- `mbake` – A Makefile validator. Run using `mbake validate Makefile`.
-- `strace` – Traces system calls and signals made by a process; useful for
-  debugging runtime behaviour and syscalls.
-- `gdb` – The GNU Debugger, for inspecting and controlling programs as they
-  execute (or post-mortem via core dumps).
-- `ripgrep` – Fast, recursive text search tool (`grep` alternative) that
-  respects `.gitignore` files.
-- `ltrace` – Traces calls to dynamic library functions made by a process.
-- `valgrind` – Suite for detecting memory leaks, profiling, and debugging
-  low-level memory errors.
-- `bpftrace` – High-level tracing tool for eBPF, using a custom scripting
-  language for kernel and application tracing.
-- `lsof` – Lists open files and the processes using them.
-- `htop` – Interactive process viewer (visual upgrade to `top`).
-- `iotop` – Displays and monitors I/O usage by processes.
-- `ncdu` – NCurses-based disk usage viewer for finding large files/folders.
-- `tree` – Displays directory structure as a tree.
-- `bat` – `cat` clone with syntax highlighting, Git integration, and paging.
-- `delta` – Syntax-highlighted pager for Git and diff output.
-- `tcpdump` – Captures and analyses network traffic at the packet level.
-- `nmap` – Network scanner for host discovery, port scanning, and service
-  identification.
-- `lldb` – LLVM debugger, alternative to `gdb`.
-- `eza` – Modern `ls` replacement with more features and better defaults.
-- `fzf` – Interactive fuzzy finder for selecting files, commands, etc.
-- `hyperfine` – Command-line benchmarking tool with statistical output.
-- `shellcheck` – Linter for shell scripts, identifying errors and bad practices.
-- `fd` – Fast, user-friendly `find` alternative with sensible defaults.
-- `checkmake` – Linter for `Makefile`s, ensuring they follow best practices and
-  conventions.
-- `srgn` – [Structural grep](https://github.com/alexpovel/srgn), searches code
-  and enables editing by syntax tree patterns.
-- `difft` **(Difftastic)** – Semantic diff tool that compares code structure
-
 ## Python Development Guidelines
 
 For Python development, refer to the detailed guidelines in the `.rules/`
@@ -211,3 +181,19 @@ Additional docs:
 
 - [Scripting Standards](docs/scripting-standards.md) - Guidance for writing
   robust scripts
+
+<!-- typos-config-builder:agents-md:start -->
+
+## Spelling
+
+- `make spelling` runs the pinned `typos-config-builder gate`, which
+  regenerates `typos.toml` from the shared en-GB-oxendict dictionary and
+  `typos.local.toml`, then checks spelling and the shared phrase corrections.
+- `typos.toml` is generated: never edit it by hand. Put narrow
+  repository-specific exceptions in `typos.local.toml`, as exact or full-line
+  patterns rather than bare accepted words.
+- When `make spelling` changes `typos.toml`, commit the regenerated file. If
+  the change is unrelated to your work, commit it in a separate base pull
+  request and stack your branch on it, so each review diff stays focused.
+
+<!-- typos-config-builder:agents-md:end -->

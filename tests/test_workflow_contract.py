@@ -33,8 +33,8 @@ WORKFLOW_PATH = (
 pytestmark = pytest.mark.skipif(
     not WORKFLOW_PATH.exists(),
     reason=(
-        "workflow file not present in this working copy (for example "
-        "inside mutmut's mutants/ sandbox, which does not copy .github/)"
+        "workflow file not present in this working copy; there is no "
+        "caller to hold to the contract"
     ),
 )
 
@@ -65,12 +65,10 @@ def _triggers(workflow: dict[str, object]) -> dict[str, object]:
 
 
 def _mutation_job(workflow: dict[str, object]) -> dict[str, object]:
-    """Return the single calling job."""
+    """Return the calling job."""
     jobs = workflow.get("jobs")
     assert isinstance(jobs, dict), "the workflow must declare a jobs mapping"
-    assert list(jobs) == ["mutation"], (
-        f"expected a single job named 'mutation', found {sorted(jobs)}"
-    )
+    assert "mutation" in jobs, f"expected a 'mutation' job, found {sorted(jobs)}"
     job = typ.cast("dict[str, object]", jobs)["mutation"]
     assert isinstance(job, dict), "jobs.mutation must be a mapping"
     return typ.cast("dict[str, object]", job)

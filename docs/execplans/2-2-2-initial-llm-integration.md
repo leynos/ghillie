@@ -1,4 +1,4 @@
-# Implement initial Large Language Model (LLM) integration
+# Implement initial LLM integration
 
 This execution plan (ExecPlan) is a living document. The sections `Progress`,
 `Surprises & Discoveries`, `Decision Log`, and `Outcomes & Retrospective` must
@@ -6,7 +6,7 @@ be kept up to date as work proceeds.
 
 ## Purpose / big picture
 
-Task 2.2.b implements the first real LLM integration in Ghillie, connecting the
+Task 2.2.2 implements the first real LLM integration in Ghillie, connecting the
 `StatusModel` protocol to an OpenAI-compatible API (GPT-5.1-thinking). This
 integration enables repository evidence bundles to be transformed into
 narrative and structured status reports using an actual language model, moving
@@ -38,7 +38,7 @@ LLM integration testing) and extends Section 9.5 of `docs/ghillie-design.md`.
 - [x] Update `ghillie/status/__init__.py` with new exports
 - [x] Update documentation in `ghillie-design.md` (Section 9.5)
 - [x] Update ADR-002 status from Proposed to Accepted
-- [x] Mark Task 2.2.b as done in `roadmap.md`
+- [x] Mark Task 2.2.2 as done in `roadmap.md`
 - [ ] All quality gates passed (check-fmt, typecheck, lint, markdownlint, test,
   nixie)
 
@@ -66,7 +66,7 @@ To be completed after quality gates pass.
 
 ### Existing structures
 
-The StatusModel infrastructure is complete (Task 2.2.a):
+The StatusModel infrastructure is complete (Task 2.2.1):
 
 - **StatusModel Protocol** (`ghillie/status/protocol.py`): `@runtime_checkable`
   Protocol with `async summarize_repository()` method
@@ -106,7 +106,8 @@ The HTTP client pattern is established:
 - `ghillie/status/protocol.py` - StatusModel Protocol
 - `ghillie/status/mock.py` - Reference StatusModel implementation
 - `ghillie/status/models.py` - RepositoryStatusResult struct
-- `docs/adr-002-vidaimock-integration-testing.md` - VidaiMock fixture design
+- `docs/adrs/adr-0002-vidaimock-integration-testing.md` - VidaiMock fixture
+  design
 - `docs/ghillie-design.md` (Section 10) - LLM testing strategy
 - `tests/unit/status/conftest.py` - Evidence bundle fixtures
 
@@ -216,7 +217,7 @@ providers:
 
 - Add Section 9.5 to `docs/ghillie-design.md` documenting the OpenAI integration
 - Update ADR-002 status from "Proposed" to "Accepted"
-- Mark Task 2.2.b as done in `docs/roadmap.md`
+- Mark Task 2.2.2 as done in `docs/roadmap.md`
 
 ## Concrete steps
 
@@ -352,11 +353,11 @@ providers:
 
 14. Update `docs/ghillie-design.md` Section 9.5 with OpenAI integration design.
 
-15. Update `docs/adr-002-vidaimock-integration-testing.md`:
+15. Update `docs/adrs/adr-0002-vidaimock-integration-testing.md`:
     - Change status from "Proposed" to "Accepted"
     - Add implementation notes
 
-16. Mark Task 2.2.b as done in `docs/roadmap.md`.
+16. Mark Task 2.2.2 as done in `docs/roadmap.md`.
 
 17. Run quality gates:
 
@@ -468,7 +469,7 @@ If tests fail:
 - httpx (already in dependencies)
 - msgspec (already in dependencies)
 
-**Downstream consumers (Phase 2.3):**
+**Downstream consumers (Step 2.3):**
 
 - Reporting scheduler will instantiate `OpenAIStatusModel` or `MockStatusModel`
   based on configuration
@@ -476,21 +477,21 @@ If tests fail:
 
 ## Critical files
 
-| File                                                 | Action | Purpose                           |
-| ---------------------------------------------------- | ------ | --------------------------------- |
-| `ghillie/status/errors.py`                           | Create | Custom exception classes          |
-| `ghillie/status/config.py`                           | Create | OpenAIStatusModelConfig dataclass |
-| `ghillie/status/prompts.py`                          | Create | System and user prompt templates  |
-| `ghillie/status/openai_client.py`                    | Create | OpenAIStatusModel implementation  |
-| `ghillie/status/__init__.py`                         | Modify | Add new exports                   |
-| `tests/unit/status/test_openai_config.py`            | Create | Config unit tests                 |
-| `tests/unit/status/test_openai_prompts.py`           | Create | Prompt unit tests                 |
-| `tests/unit/status/test_openai_parsing.py`           | Create | Parsing unit tests                |
-| `tests/unit/status/test_openai_errors.py`            | Create | Error unit tests                  |
-| `tests/integration/conftest.py`                      | Create | VidaiMock pytest fixture          |
-| `tests/integration/test_openai_vidaimock.py`         | Create | Integration tests                 |
-| `tests/features/llm_integration.feature`             | Create | BDD scenarios                     |
-| `tests/features/steps/test_llm_integration_steps.py` | Create | BDD steps                         |
-| `docs/ghillie-design.md`                             | Modify | Add Section 9.5                   |
-| `docs/adr-002-vidaimock-integration-testing.md`      | Modify | Update status                     |
-| `docs/roadmap.md`                                    | Modify | Mark Task 2.2.b done              |
+| File                                                  | Action | Purpose                           |
+| ----------------------------------------------------- | ------ | --------------------------------- |
+| `ghillie/status/errors.py`                            | Create | Custom exception classes          |
+| `ghillie/status/config.py`                            | Create | OpenAIStatusModelConfig dataclass |
+| `ghillie/status/prompts.py`                           | Create | System and user prompt templates  |
+| `ghillie/status/openai_client.py`                     | Create | OpenAIStatusModel implementation  |
+| `ghillie/status/__init__.py`                          | Modify | Add new exports                   |
+| `tests/unit/status/test_openai_config.py`             | Create | Config unit tests                 |
+| `tests/unit/status/test_openai_prompts.py`            | Create | Prompt unit tests                 |
+| `tests/unit/status/test_openai_parsing.py`            | Create | Parsing unit tests                |
+| `tests/unit/status/test_openai_errors.py`             | Create | Error unit tests                  |
+| `tests/integration/conftest.py`                       | Create | VidaiMock pytest fixture          |
+| `tests/integration/test_openai_vidaimock.py`          | Create | Integration tests                 |
+| `tests/features/llm_integration.feature`              | Create | BDD scenarios                     |
+| `tests/features/steps/test_llm_integration_steps.py`  | Create | BDD steps                         |
+| `docs/ghillie-design.md`                              | Modify | Add Section 9.5                   |
+| `docs/adrs/adr-0002-vidaimock-integration-testing.md` | Modify | Update status                     |
+| `docs/roadmap.md`                                     | Modify | Mark Task 2.2.2 done              |

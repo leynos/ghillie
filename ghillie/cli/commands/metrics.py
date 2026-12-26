@@ -17,6 +17,7 @@ metrics_app = App(name="metrics", help="Query MVP metrics views.")
 
 
 def _api_placeholder(verb: str, **fields: object) -> str:
+    """Render the not-implemented placeholder response for a metrics verb."""
     context = get_current_context()
     with ControlPlaneClient(context.config):
         return render_output(
@@ -24,7 +25,7 @@ def _api_placeholder(verb: str, **fields: object) -> str:
                 "noun": "metrics",
                 "verb": verb,
                 "status": "not_implemented",
-                "message": "not implemented in Task 2.5.a",
+                "message": "not implemented in Task 2.5.1",
                 **fields,
             },
             output=context.config.output,

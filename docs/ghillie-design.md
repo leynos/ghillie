@@ -124,12 +124,13 @@ scale of modern software estates, which may generate thousands of events per
 minute, the gateway must be designed for high availability and asynchronous
 processing.
 
-### 3.0 Operator CLI scaffold boundary (Task 2.5.a)
+### 3.0 Operator CLI scaffold boundary (Task 2.5.1)
 
 The packaged operator CLI is a driving adapter layered alongside the runtime
-server and background workers. Its responsibility in Task 2.5.a is to make the
-MVP control-plane contract executable without pulling estate, ingestion,
-export, metrics, and reporting implementation forward prematurely.
+server and background workers. Task 2.5.1 made the MVP control-plane contract
+executable without pulling ingestion, export, metrics, and reporting
+implementation forward prematurely; Task 2.5.2 then replaced the estate
+placeholders with live verbs (see §8.5).
 
 The boundary is intentionally explicit:
 
@@ -139,9 +140,24 @@ The boundary is intentionally explicit:
   applying the documented precedence of flag, environment, profile file,
   persisted state, then fallback URL.
 - `ghillie/cli/control_plane.py` is the driven adapter seam for API-backed
-  commands. It owns `httpx` base URL, timeout, and bearer-token setup.
+  commands. It owns `httpx` base URL, timeout, and bearer-token setup, parses a
+  collection response into a validated page, and accepts an optional transport
+  for its owned client.
+- `ghillie/cli/commands/estate.py` holds the Cyclopts estate commands, their
+  parameter annotations, and the three request helpers they share. Each command
+  reads the invocation context once and delegates. `_dry_run_params(config)`
+  builds the D20 query parameter from an explicit configuration;
+  `_call(context, request)` obtains the client from
+  `CommandContext.client_factory` and sends one `ControlPlaneRequest`; and
+  `_page(context, request)` does the same for a collection endpoint and returns
+  the validated page. `ghillie/cli/estate_input.py` validates the estate key,
+  reads the catalogue and enforces the byte limit, `ghillie/cli/estate_view.py`
+  renders a validated page or import document, and
+  `ghillie/cli/presentation.py` owns the hint table, the stderr write and the
+  exit codes. `ghillie/cli/errors.py` carries `LocalInputError`. Tests replace
+  the client factory with one that injects a transport.
 - `ghillie/cli/runtime_adapters.py` is the driven adapter seam for local stack
-  integration. Task 2.5.a validates selector names (`cuprum`, `python-api`) and
+  integration. Task 2.5.1 validates selector names (`cuprum`, `python-api`) and
   leaves concrete orchestration work to later tasks.
 
 This keeps the CLI thin and prevents command handlers from embedding HTTP or
@@ -211,7 +227,7 @@ This schema ensures that every piece of compliance data entering Ghillie
 carries sufficient context (time, source, subject) to be routed and processed
 correctly, regardless of the underlying compliance check that generated it.
 
-### 3.4 Estate catalogue constraints (Phase 1.1)
+### 3.4 Estate catalogue constraints (Step 1.1)
 
 - Catalogue files are parsed with a YAML 1.2 loader, so ambiguous scalars such
   as `on` stay as strings. This avoids silent type flips when repository
@@ -317,7 +333,7 @@ classDiagram
     Project "1" o-- StatusSettings
 ```
 
-#### Noise filter ingestion behaviour (Task 1.3.c)
+#### Noise filter ingestion behaviour (Task 1.3.3)
 
 Noise filters are applied at GitHub ingestion time, before persisting to the
 Bronze `raw_events` table. The ingestion worker loads the project noise
@@ -343,7 +359,7 @@ field (documentation change events). Commit ingestion does not yet fetch a
 per-commit file list in Phase 1, so path-based filtering cannot be applied to
 generic commit events without additional GitHub API calls.
 
-#### Ingestion observability (Task 1.3.d)
+#### Ingestion observability (Task 1.3.4)
 
 The ingestion worker emits structured log events at key lifecycle points,
 enabling operators to monitor throughput, identify failures, and detect stalled
@@ -670,41 +686,102 @@ placing the Falcon Asynchronous Server Gateway Interface (ASGI) application at
 the adapter boundary between external HTTP consumers and the core Medallion
 data layers.
 
-**Current implementation (Phase 2.3.c):** The modular API structure has been
-partially implemented. The runtime module (`ghillie.runtime`) delegates to the
-`ghillie.api.app` application factory. The modular package structure is:
+**Current implementation:** The runtime module (`ghillie.runtime`) delegates to
+the `ghillie.api.app` application factory. `ghillie/api/app.py` builds the
+middleware stack, always registers the health probes, registers the estate
+routes when an `EstateManagement` port is supplied, and registers the report
+route when both a session factory and a reporting service are supplied. The
+package structure is:
 
 ```plaintext
-ghillie/api/
-  __init__.py         # Package root, exports create_app
-  app.py              # Application factory with AppDependencies dataclass
-  factory.py          # build_reporting_service() for API layer
-  middleware.py       # SQLAlchemySessionManager (request-scoped sessions)
-  errors.py           # Domain exceptions and Falcon error handlers
-  health/
-    resources.py      # HealthResource, ReadyResource
-  gold/
-    resources.py      # ReportResource (on-demand report generation)
+ghillie/
+  api/
+    __init__.py         # Package root, exports create_app
+    app.py              # Application factory with AppDependencies dataclass
+    auth.py             # BearerTokenMiddleware (optional bearer authentication)
+    factory.py          # build_estate_service() and build_reporting_service()
+    middleware.py       # SQLAlchemySessionManager (request-scoped sessions)
+    errors.py           # Domain exceptions and Falcon error handlers
+    health/
+      resources.py      # HealthResource, ReadyResource
+    estate/
+      resources.py      # Estate-management resources
+      schemas.py        # msgspec request and response structs
+    gold/
+      resources.py      # ReportResource (on-demand report generation)
+  estate/
+    ports.py            # EstateManagement typing.Protocol (driving port)
+    models.py           # Frozen request, summary, and page value types
+    errors.py           # Estate error vocabulary adapters may handle
+    service.py          # EstateManagementService: validation and orchestration
+    persistence.py      # Only estate module importing sqlalchemy.exc
+    translation.py      # Pure catalogue-validation translation
+    observability.py    # MutationRecorder and the D21 record format
+    collaborators.py    # Injected importer factory, parser, and recorder
+  catalogue/
+    queries.py          # Estate read queries over the catalogue tables
+  storage_bootstrap.py  # init_all_storage(engine) opt-in schema creation
 ```
 
 The following components are implemented:
 
 - **Health probe endpoints** (`/health`, `/ready`): Stateless, always
   registered regardless of database availability.
+- **Estate management endpoints** (`/estates`,
+  `/estates/{estate_key}/catalogue-import`,
+  `/estates/{estate_key}/registry-sync`, `/estates/{estate_key}/repositories`,
+  and `/repositories/{owner}/{name}/ingestion`): Registered when an
+  `EstateManagement` port is supplied; the resources in `ghillie/api/estate/`
+  translate HTTP into calls on that port.
+- **Estate application layer** (`ghillie/estate`): The driving port
+  `EstateManagement` in `ghillie/estate/ports.py` is a `typing.Protocol`;
+  `EstateManagementService` in `ghillie/estate/service.py` coordinates
+  catalogue import, registry sync, repository listings, and ingestion toggles
+  behind it. `ghillie/estate/persistence.py` is the only estate module that
+  imports `sqlalchemy.exc` or the registry failure shape, and it translates
+  storage failures into `ghillie.estate.errors`;
+  `ghillie/estate/translation.py` keeps only the pure catalogue-validation
+  translation. Imports and syncs are serialized per estate by a lock table that
+  belongs to one `EstateManagementService` instance; calls that reach different
+  instances, worker processes, or replicas share no lock and can run operations
+  for the same estate concurrently (D17). Each mutation emits one D21 record
+  through `MutationRecorder` in `ghillie/estate/observability.py`. The
+  collaborators are concrete types rather than additional ports; a
+  decomposition into a read port and a registry port is proposed in
+  [issue #233](https://github.com/leynos/ghillie/issues/233).
 - **On-demand report generation**
   (`POST /reports/repositories/{owner}/{name}`): Triggers report generation for
   a specific repository, using the same pipeline as scheduled reports. Returns
   200 with report metadata, 204 when no events exist in the window, or 404 when
   the repository slug is unknown.
+- **Optional bearer authentication** (`BearerTokenMiddleware`): Requires
+  `Authorization: Bearer <token>` on every route except the probes when
+  `GHILLIE_API_TOKEN` is configured, and acts as a no-op with a start-up
+  warning when it is not.
+- **Schema bootstrap** (`StorageBootstrapMiddleware`): Runs
+  `init_all_storage(engine)` from the ASGI `process_startup` lifespan hook when
+  `GHILLIE_DB_BOOTSTRAP=create-all`, creating any missing tables before the
+  server accepts requests.
 - **Session middleware** (`SQLAlchemySessionManager`): Provides
   request-scoped `AsyncSession` instances with automatic commit/rollback/close
   per the pattern documented in `async-sqlalchemy-with-pg-and-falcon.md`.
-- **Error handlers**: Map `RepositoryNotFoundError` to 404 and
-  `InvalidInputError` to 400.
+- **Estate management endpoints** (Task 2.5.2):
+  `POST /estates/{estate_key}/catalogue-import`,
+  `POST /estates/{estate_key}/registry-sync`, `GET /estates`,
+  `GET /estates/{estate_key}/repositories`, and
+  `PATCH /repositories/{owner}/{name}/ingestion`. They delegate to
+  `ghillie.estate.ports.EstateManagement` and render one error envelope (D7,
+  §8.5).
+- **Error handlers**: Render every failure through the shared envelope with a
+  stable `code`, including Falcon's own HTTP errors and unexpected exceptions.
 
-**Planned evolution:** As additional domain endpoints are added (Concordat
-CloudEvents ingestion, estate-level queries), corresponding resource modules
-should be created under `ghillie/api/bronze/` and `ghillie/api/gold/`.
+**Planned evolution:** The estate application layer is shipped:
+`ghillie/estate/` and the catalogue read queries in
+`ghillie/catalogue/queries.py` implement the current estate surface. The
+remaining planned endpoints are Concordat CloudEvents ingestion plus
+ingestion-run and reporting-run resources, for which corresponding resource
+modules should be created under `ghillie/api/bronze/`, `ghillie/api/gold/`, and
+sibling packages that follow the estate module's port-owned dependency rule.
 
 This structure maintains clear separation between:
 
@@ -718,25 +795,327 @@ lives in `[tool.hecate]` in `pyproject.toml` and is exposed through
 `make check-architecture`, which runs before Ruff as part of `make lint`.
 Hecate classifies modules into composition roots, domain ports, application
 modules, inbound adapters, and outbound adapters. The decision and rollback
-path are recorded in `docs/adr-003-adopt-hecate-for-architecture-checks.md`.
+path are recorded in
+`docs/adrs/adr-0003-adopt-hecate-for-architecture-checks.md`.
+
+Docstring coverage is enforced with Interrogate through `make interrogate`,
+which also runs as part of `make lint`. The target fails on any undocumented
+definition that Interrogate scans under `ghillie`, `scripts`, and `tests`
+(Interrogate's default exclusions apply), including a lone gap that a rounded
+coverage percentage would hide, so every new definition in scope needs a
+docstring. The developers guide records the scope, the Python 3.14 requirement,
+and the failure criteria.
 
 **Design decisions:**
 
 - Health probe endpoints remain in a separate resource module from domain
   endpoints. This allows Kubernetes operators to understand which endpoints
   serve operational purposes versus functional purposes.
-- `AppDependencies` frozen dataclass groups `session_factory` and
-  `reporting_service` to keep constructor argument counts within lint thresholds
-  (`max-args = 4`).
+- `AppDependencies` frozen dataclass groups `session_factory`,
+  `reporting_service`, and `estate_service` to keep constructor argument counts
+  within lint thresholds (`max-args = 4`).
 - `ReportResource` reuses the request-scoped session from
   ``req.context.session`` for repository slug lookups, keeping all reads within
   the middleware's transaction.  The ``ReportingService`` manages its own
   sessions internally for report generation.
 - `GHILLIE_DATABASE_URL` controls whether the runtime starts in health-only
-  mode or full mode with domain endpoints, maintaining backwards compatibility
-  with existing deployments.
+  mode or with estate routes. Without it, `ghillie.runtime.create_app` builds
+  no estate service and only `/health` and `/ready` are registered. With it,
+  `build_estate_service` supplies the estate routes, maintaining backwards
+  compatibility with existing deployments.
+- The report route has a second condition. `ghillie.runtime.create_app` builds
+  a `ReportingService` only when `GHILLIE_STATUS_MODEL_BACKEND` is also set, and
+  `ghillie.api.app` registers `ReportResource` only when both a session
+  factory and a reporting service are present. A database URL alone therefore
+  enables the estate routes but not the report route.
 
-## 9. Evidence Bundle Architecture (Phase 2.1)
+**Decision records:**
+
+The following decisions are recorded here rather than in a separate
+Architecture Decision Record (ADR). They are D9 (driving port), D13 (start-up
+decoupling and schema bootstrap), D14 (optional authentication), D16 (estate
+keys), D17 (concurrency and storage failures), D21 (observability), D22
+(catalogue-import request value), and D32 (worker logging configuration) from
+the estate-management plan, together with the bootstrap opt-in that D13 depends
+on. The
+[developers guide](developers-guide.md#authentication-and-start-up-middleware)
+links back to this section.
+
+#### Driving port
+
+`ghillie.estate.ports.EstateManagement` is a `typing.Protocol` implemented by
+`ghillie.estate.service.EstateManagementService`, which composes a
+`CatalogueImporter`, a `RepositoryRegistryService`, and the read queries in
+`ghillie.catalogue.queries`. The alternative considered was to put the methods
+directly on `RepositoryRegistryService`, with concrete services in the
+resources: it would save about six files, but it couples the HTTP layer to
+catalogue and registry exceptions and leaves no single place for estate-key
+resolution, translation, locking, and logging. The port is kept because the
+task requires domain logic to be separated from adapters, and the service stays
+a thin coordinator.
+
+The adapters import only `ghillie.estate.ports`, `ghillie.estate.models`, and
+`ghillie.estate.errors`; the service, catalogue, and registry packages stay
+behind the port, which keeps the boundary checkable by Hecate and by the
+import-closure test (O6).
+
+**Affected modules:** `ghillie/estate/ports.py`, `ghillie/estate/service.py`,
+`ghillie/estate/collaborators.py`, and `ghillie/catalogue/queries.py`.
+
+#### Start-up decoupling and schema bootstrap
+
+`ghillie/storage_bootstrap.py` provides `init_all_storage(engine)`, which does
+not run by default. When `GHILLIE_DATABASE_URL` is set and
+`GHILLIE_DB_BOOTSTRAP=create-all`, `ghillie.runtime.create_app` supplies the
+engine as `AppDependencies.bootstrap_engine`, and `StorageBootstrapMiddleware`
+runs `init_all_storage` from the Falcon `process_startup` lifespan hook before
+the server accepts requests. The bootstrap uses `create_all`, which checks for
+an existing table before issuing `CREATE TABLE`, so it creates only missing
+tables and does not migrate existing ones. One exception is deliberate:
+`init_gold_storage` also adds the report telemetry columns (`model_latency_ms`,
+`prompt_tokens`, `completion_tokens`, `total_tokens`) to a `reports` table that
+predates them, which issues `ALTER TABLE ... ADD COLUMN` and so needs ALTER
+privileges on that table. Every other table is create-only. It is documented as
+a single-replica, pre-migration convenience: managed deployments run migrations
+out of band, and replicas that start together can race on table creation.
+
+#### Optional authentication
+
+`GHILLIE_API_TOKEN` guards every route except `/health` and `/ready` with
+`hmac.compare_digest`. A missing or wrong credential returns 401 `unauthorized`
+with a `WWW-Authenticate: Bearer` challenge. When the variable is unset, the
+API is unauthenticated and start-up logs a warning; when it is set but blank,
+start-up fails. The token is never logged: the runtime passes it through
+`AppDependencies.api_token`, whose dataclass field is `repr=False`.
+
+#### Schema bootstrap opt-in
+
+`GHILLIE_DB_BOOTSTRAP=create-all` is the only accepted non-blank value. Any
+other value is treated as an operator error and fails start-up rather than
+starting with a half-configured schema; a blank value is treated as unset.
+
+#### Estate keys
+
+Creating an estate, which happens on import, requires a key matching
+`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Every other endpoint accepts any key of
+one to 64 characters, so keys created earlier through Python stay reachable.
+Keys containing `/` cannot be routed and surface as `not_found`.
+
+**Affected modules:** `ghillie/common/estate.py` defines
+`NEW_ESTATE_KEY_PATTERN` and `MAX_PAGE_OFFSET`, because the CLI, the
+application service, and the domain models all need them and the CLI must not
+import `ghillie.estate` (O6). `ghillie/estate/models.py` imports the pattern
+and defines `validate_new_estate_key` and `validate_estate_key_reference`;
+`ghillie/estate/service.py` imports `MAX_PAGE_OFFSET` from
+`ghillie/common/estate.py` and applies the creation rule only when an import
+creates an estate.
+
+#### Concurrency and storage failures
+
+`EstateManagementService` serializes import and sync per estate with an
+`asyncio.Lock`. The lock table belongs to one service instance, so the
+guarantee covers calls that reach the same instance; separate instances, worker
+processes, and replicas share nothing. The MVP builds one service instance in
+one worker in one replica. Storage failures map per operation: an
+`IntegrityError` raised by an import or a registry projection becomes a `409`
+`conflict`; a catalogue read or import that fails with any other
+`SQLAlchemyError`, and any `SQLAlchemyError` from an ingestion toggle, becomes
+`503` `storage_unavailable`. Registry sync is the exception: a projection that
+fails with a non-integrity `SQLAlchemyError`, or a `RegistrySyncError` whose
+cause is neither an `IntegrityError` nor a connection-level `OperationalError`
+or `InterfaceError`, becomes `500` `registry_sync_failed`. An unexplained sync
+failure is a defect in the projection, not necessarily an outage, so reporting
+it as `503` would send operators to the database for a fault it does not own.
+Error descriptions never include SQL or driver detail; the original failure is
+chained as the cause rather than rendered.
+
+**Affected modules:** `ghillie/estate/service.py` holds the per-estate locks,
+`ghillie/estate/persistence.py` classifies the storage failures, and
+`ghillie/api/errors.py` maps the resulting estate errors to the status codes.
+
+#### Observability
+
+Each mutation logs one structured line through `ghillie.logging`. An import or
+registry sync record carries the operation, estate key, commit, dry-run flag,
+duration, and outcome; a completed attempt renders counts, while a failed or
+cancelled one renders the error class and quoted message instead. A toggle
+record carries no estate key, commit, or dry-run flag: it names the repository
+by owner and name, records the requested `enabled` state, and on success
+renders the previous state and whether the call changed anything. For a
+registry sync, D31 names the events and where they are emitted. Cancellation is
+a terminal outcome like any other: each of the three wrappers records
+`outcome=cancelled` from its own `except asyncio.CancelledError` clause and
+re-raises, because `CancelledError` derives from `BaseException` and the
+`except Exception` clause would otherwise leave a cancelled attempt with no
+record at all. Rendering and timing live in `MutationRecorder` in
+`ghillie/estate/observability.py`, which owns the record format, the outcome
+vocabulary (`succeeded`, `skipped`, `failed`, and `cancelled`), and the clock;
+the service decides only which outcome applies. The recorder is injected through
+`EstateCollaborators` beside the importer factory and the catalogue parser, so
+a test can replace one seam, including with a fixed clock that pins
+`duration_ms`, without the others. Keeping this out of
+`EstateManagementService` also keeps that class about orchestration, which the
+hosted Unit Architecture check asks for.
+
+**Affected modules:** `ghillie/estate/observability.py`,
+`ghillie/estate/collaborators.py`, and `ghillie/estate/service.py`.
+
+#### Metrics and tracing decision
+
+The estate control plane emits two kinds of structured event through
+`ghillie.logging`. D21's mutation records describe a mutation's work, and the
+HTTP boundary records one outcome event per request. D27 originally treated the
+outcome events and tracing as one platform decision. The events turned out not
+to need a platform: the repository's convention, established by
+`ghillie/github/observability.py`, is already to emit metrics as structured log
+events a log aggregator can count, so the endpoint events are delivered here.
+What remains deferred is a metrics exporter or client, a duration histogram for
+the import, sync, and toggle mutations, and tracing spans around the catalogue
+YAML parse and the persistence calls. Those still mean choosing a telemetry
+platform and a destination, which is the platform decision D27 records and issue
+[#219](https://github.com/leynos/ghillie/issues/219) tracks.
+
+`ghillie/api/estate/observability.py` owns the outcome vocabulary and the
+emitter, and `EstateOutcomeMiddleware` in the same module records the event. It
+is registered first in the middleware stack so its response hook runs last,
+after the session middleware has committed or rolled back, and the status it
+records is the one the client receives. Falcon calls a response hook even when
+an earlier request hook raised, so a request rejected before routing -- an
+unauthenticated request, for example -- is counted against the endpoint it
+addressed; the path is matched against the five route shapes when routing never
+supplied a template. Falcon collapses repeated leading slashes before it
+matches routes, so `//estates` is served by the estate list route; the fallback
+applies the same collapse, which keeps a refused `//estates` attributed to
+`list_estates` rather than dropping it. Each estate request therefore records
+one event:
+
+```plaintext
+estate.http.outcome operation=import_catalogue outcome=rejected status_class=4xx
+```
+
+The labels are bounded to `operation` (the `EstateManagement` method name),
+`outcome` (`succeeded`, `rejected`, or `failed`), and `status_class` (`2xx`,
+`4xx`, or `5xx`). Estate keys, owners, repository names, commit SHAs, and error
+strings never become labels, because they are unbounded, so the event's
+cardinality cannot grow with the data. A 2xx logs at INFO, a 4xx at WARNING,
+and anything else at ERROR: an unexpected 3xx, which this API never issues,
+counts as a failure. Spans would exclude catalogue payloads and bearer tokens
+for the same reason.
+
+The one-event-per-request rule belongs to the middleware, not to the log sink.
+femtologging hands each record to a bounded queue with an overflow policy, so a
+full queue can drop a record and the log may hold fewer events than the server
+handled. The events are the stream to rate and trend; an exact request count
+needs a source that cannot drop.
+
+This subsection is the record the hosted **Observability** pre-merge check asks
+for. That check's first remediation option -- bounded-cardinality metric events
+for the five estate endpoints and the mutation outcomes, using only `operation`,
+`outcome`, and `status_class` -- is delivered by the events described above.
+Its second option, spans, remains the deferred platform work. The fourth, an
+explicit check-owner waiver, is the maintainer's to issue for that remainder if
+this record is not accepted as a discharge.
+
+**Affected modules:** `ghillie/api/estate/observability.py` and
+`ghillie/api/app.py`. The deferred work lands in
+`ghillie/estate/persistence.py` and `ghillie/estate/service.py` when #219
+settles the platform.
+
+#### Catalogue-import request value
+
+The port method is
+`import_catalogue(estate_key, request: CatalogueImportRequest)` rather than a
+five-argument signature. The four request fields travel together from the HTTP
+resource into the service, so grouping them removes a data clump and keeps the
+driven port inside the repository's parameter limits without a suppression. The
+frozen, slotted dataclass lives in `ghillie.estate.models`, so the port stays
+free of transport types. The API layer constructs it from the decoded body and
+the `dry_run` query flag. The service then parses `catalogue_yaml` into a
+`Catalogue`, resolves the estate name, and passes the parsed catalogue,
+`commit_sha`, and `dry_run` separately to the persistence boundary and the
+importer; the request object itself stops at the service.
+
+**Affected modules:** `ghillie/estate/models.py`, `ghillie/estate/ports.py`,
+`ghillie/estate/service.py`, and `ghillie/api/estate/resources.py`.
+
+#### Worker logging configuration
+
+The Granian factory `ghillie.runtime.create_app` applies `GHILLIE_LOG_LEVEL`
+through `configure_logging` before it builds the app. Granian calls the factory
+in a worker process, so the configuration `main` performs in the parent never
+reaches it; without this call the worker's application logs, including D21's
+mutation records, are discarded. `configure_logging` defaults to `force=False`,
+which leaves an existing handler in place, so in-process callers such as the
+unit tests are unaffected.
+
+**Affected modules:** `ghillie/runtime.py` (`create_app`) and
+`ghillie/logging.py` (`configure_logging`).
+
+### 8.5 Estate-management control plane (Task 2.5.2)
+
+Task 2.5.2 exposes estate configuration through one application service, one
+HTTP adapter, and the operator CLI. An operator can import a catalogue, project
+its repositories into the Silver registry, list estates and repositories, and
+toggle ingestion without writing Python.
+
+**Architecture.** `ghillie.estate.ports.EstateManagement` is the driving port
+(D9). `ghillie.estate.service.EstateManagementService` implements it on top of
+`CatalogueImporter` and `RepositoryRegistryService`. The HTTP resources in
+`ghillie/api/estate/resources.py` are the server adapter and call the port. The
+CLI in `ghillie/cli/commands/estate.py` is a separate client adapter: it calls
+the HTTP API and never the Python port, so the thin-client boundary stays
+intact. The command module holds the Cyclopts commands and the request helpers
+`_dry_run_params`, `_call` and `_page`; validation and catalogue reading live in
+`ghillie/cli/estate_input.py`, rendering in `ghillie/cli/estate_view.py`, and
+hints and exit codes in `ghillie/cli/presentation.py`.
+`ghillie/cli/control_plane.py` validates a collection response before any
+renderer sees it, and commands obtain their client from
+`CommandContext.client_factory` so tests can inject a transport. Errors are
+defined in `ghillie.estate.errors`, so neither adapter imports catalogue or
+registry exceptions.
+
+**Endpoints.** The five paths in §8.4 accept and return the msgspec structs in
+`ghillie/api/estate/schemas.py` (D8). Import and sync accept an optional
+`dry_run` query parameter; the ingestion `PATCH` does not, so the CLI refuses a
+dry-run toggle locally (D20). Every failure uses the envelope
+`{"title", "description", "code"}` plus optional `field`, `issues`, and
+`max_bytes` (D7). Bearer authentication applies when `GHILLIE_API_TOKEN` is set
+(D14), and `GHILLIE_DB_BOOTSTRAP=create-all` opts in to creating missing tables
+at start-up (D13).
+
+**Decisions recorded here.** D1 (the CLI uploads the catalogue as JSON built
+from the local UTF-8 text), D2 (sync is one synchronous call), D4 (estates have
+no lifecycle state), D5 (one tri-state repository filter and bounded
+pagination), D6 (a required ingestion toggle), D7 (the error envelope), D8
+(msgspec structs), D9 (the driving port), D10 (no inference service, so Vidai
+Mock is not used), D12 (path naming), D13 (start-up decoupling, health-only
+mode, and opt-in schema bootstrap), D14 (optional bearer authentication; the
+token is never logged), D15 (runtime profile hand-off to Task 2.5.5), D16
+(estate key creation pattern), D17 (per-estate serialization and the
+conflict/storage-unavailable mapping), D18 (estate identity on re-import), D19
+(three stacked pull requests), D20 (dry runs for import and sync; local refusal
+for the live-only toggle), and D21 (one structured log line per mutation). PR-C
+added D36 (one dependency-free shared estate contract in
+`ghillie/common/estate.py`) and D37 (one job per CLI unit, with the client
+injected through `CommandContext.client_factory`); both are recorded in the
+ExecPlan's decision log.
+
+**Toggle semantics.** A registry sync never re-enables a linked repository of
+the estate. While the catalogue entry naming it is active, sync applies
+`PRESERVE` and the operator's flag survives later imports and syncs; when the
+entry is present but inactive, sync applies `DISABLE_INACTIVE` and disables the
+row. A row that leaves the catalogue is `DISABLE_REMOVED`, and one that later
+re-enters stays disabled until an operator re-enables it. A repository already
+linked to another estate is reported in `repositories_conflicted` instead of
+being moved. These rules are the subject of
+[ADR-005](adrs/adr-0005-registry-sync-preserves-operator-ingestion-toggles.md).
+
+**Delivery.** D19 delivered the work as three stacked pull requests: PR-A (the
+toggle-preserving sync and ADR-005), PR-B (the application service, HTTP
+adapter, and OpenAPI contract), and PR-C (the CLI verbs, behavioural and e2e
+coverage, documentation, and roadmap close-out).
+
+## 9. Evidence Bundle Architecture (Step 2.1)
 
 The evidence bundle provides an in-memory representation of repository activity
 within a reporting window, ready for LLM summarization. This structure is the
@@ -948,7 +1327,7 @@ commit patterns:
 Custom configurations can be provided to `EvidenceBundleService` to match
 project-specific conventions.
 
-### 9.4 Status model interface (Phase 2.2)
+### 9.4 Status model interface (Step 2.2)
 
 The status model interface abstracts LLM-backed summarization behind a
 `StatusModel` protocol. This enables:
@@ -1002,10 +1381,10 @@ model:
 - `to_machine_summary(result)` → `Report.machine_summary`
 - Model identifier (e.g., "mock-v1", "gpt-5.1-thinking") → `Report.model`
 
-This satisfies the Phase 2.2.a completion criteria: at least one implementation
+This satisfies the Task 2.2.1 completion criteria: at least one implementation
 of the interface is available with tests that mock model responses.
 
-### 9.5 OpenAI status model implementation (Phase 2.2.b)
+### 9.5 OpenAI status model implementation (Task 2.2.2)
 
 The OpenAI status model implementation (`OpenAIStatusModel`) provides the first
 real LLM integration in Ghillie, connecting the `StatusModel` protocol to an
@@ -1075,10 +1454,10 @@ falls back to `UNKNOWN` for unrecognized values.
 - Implements `aclose()` for resource cleanup
 - Uses bearer token authentication
 
-This satisfies the Phase 2.2.b completion criteria: round-trip inference
+This satisfies the Task 2.2.2 completion criteria: round-trip inference
 demonstrating the integration using VidaiMock.
 
-### 9.6 Scheduled reporting workflow (Phase 2.3.a)
+### 9.6 Scheduled reporting workflow (Task 2.3.1)
 
 The reporting workflow orchestrates the end-to-end generation of repository
 status reports by coordinating evidence bundle construction, status model
@@ -1205,7 +1584,7 @@ Each generated report creates `ReportCoverage` records linking the report to the
 Gold audit trail and enables downstream queries to identify which events
 contributed to which reports.
 
-### 9.6.1 Report validation and retry workflow (Task 2.4.a)
+### 9.6.1 Report validation and retry workflow (Task 2.4.1)
 
 Generated repository reports must pass correctness validation before
 persistence. Invalid reports are retried with bounded attempts; if still
@@ -1263,7 +1642,7 @@ This design ensures **no silent failures**: invalid reports are never stored to
 the Gold layer, and operators retain visibility into problematic generations
 for triage and remediation.
 
-### 9.6.2 Reporting metrics and cost telemetry (Task 2.4.b)
+### 9.6.2 Reporting metrics and cost telemetry (Task 2.4.2)
 
 Repository-level report generation now records operational metrics per run so
 operators can evaluate latency profile and approximate model cost over a chosen
@@ -1318,7 +1697,7 @@ an estate subset) with:
 This enables operators to track latency profile and approximate reporting cost
 over time by combining token totals with configured model pricing.
 
-### 9.7 Report Markdown rendering and filesystem storage (Phase 2.3.b)
+### 9.7 Report Markdown rendering and filesystem storage (Task 2.3.2)
 
 The reporting pipeline persists Gold layer report records in the database, but
 operators also need human-readable reports at predictable filesystem paths for
@@ -1334,7 +1713,7 @@ database access. It accepts a `Report` record and repository metadata (`owner`,
 The renderer reads exclusively from `Report.machine_summary` (the structured
 dict produced by `to_machine_summary()`) rather than `Report.human_text`. This
 guarantees that the rendered Markdown content matches the database exactly,
-satisfying the completion criteria for Task 2.3.b. The `human_text` field
+satisfying the completion criteria for Task 2.3.2. The `human_text` field
 continues to store the raw LLM summary string and is not consumed by the
 renderer.
 
@@ -1422,7 +1801,7 @@ conditionally create a `FilesystemReportSink` when the
    future adapters for S3, Git push, or notification channels (Slack, email)
    without modifying the reporting service.
 
-### 9.8 Project evidence bundle architecture (Phase 3.1.a)
+### 9.8 Project evidence bundle architecture (Task 3.1.1)
 
 Phase 3 introduces project-level reporting by aggregating repository-level data
 through the catalogue's component graph. The project evidence bundle is the
@@ -1475,7 +1854,7 @@ and gold/silver) and joins results in Python to avoid cross-schema SQL joins:
 
 4. **Lifecycle drives status for non-code components.** Components
    without repositories use their catalogue lifecycle field (planned, active,
-   deprecated). A future task (3.2.a) will add explicit manual status support.
+   deprecated). A future task (3.2.1) will add explicit manual status support.
 
 5. **Graceful handling of missing data.** When a component's repository
    has no Silver record or no Gold report, the component evidence is still

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import typing as typ
 
 from cyclopts import App
 from cyclopts.exceptions import CycloptsError
@@ -16,6 +17,9 @@ from ghillie.cli.commands.report import report_app
 from ghillie.cli.commands.stack import stack_app
 from ghillie.cli.config import GlobalOptions, resolve_cli_config
 from ghillie.cli.context import CommandContext, use_context
+
+if typ.TYPE_CHECKING:
+    from ghillie.cli.context import ClientFactory
 
 _OPTION_REQUIRES_VALUE = {
     "--api-base-url": "api_base_url",
@@ -114,8 +118,17 @@ def parse_global_options(
     return GlobalOptions(**state), []  # type: ignore[arg-type]  # safe: state values are validated/normalized to match GlobalOptions fields
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the packaged CLI."""
+def main(
+    argv: list[str] | None = None,
+    *,
+    client_factory: ClientFactory | None = None,
+) -> int:
+    """Run the packaged CLI.
+
+    ``client_factory`` is the substitution point for embedding and for tests
+    that need to drive the real parser without a live control plane. Production
+    leaves it unset and the context's default builds the real client.
+    """
     tokens = list(sys.argv[1:] if argv is None else argv)
     try:
         global_options, remaining = parse_global_options(tokens)
@@ -124,12 +137,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
+    context = (
+        CommandContext(config=config)
+        if client_factory is None
+        else CommandContext(config=config, client_factory=client_factory)
+    )
     try:
-        with use_context(CommandContext(config=config)):
+        with use_context(context):
             result = app(
                 remaining or ["--help"],
                 exit_on_error=False,
                 print_error=False,
+                result_action="return_value",
             )
     except CycloptsError as exc:
         print(f"Error: {_format_cyclopts_error(exc)}", file=sys.stderr)
@@ -138,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _split_option_with_value(token: str) -> tuple[str, str] | None:
+    """Split any token containing ``=`` at the first ``=``, or return ``None``."""
     if "=" not in token:
         return None
     option_name, option_value = token.split("=", 1)
@@ -145,6 +165,7 @@ def _split_option_with_value(token: str) -> tuple[str, str] | None:
 
 
 def _coerce_root_value(field_name: str, raw_value: str) -> object:
+    """Coerce a root option value, parsing the request timeout as a float."""
     if field_name == "request_timeout_s":
         try:
             return float(raw_value)
@@ -162,6 +183,7 @@ def _apply_valued_option(
 
 
 def _coerce_result_to_exit_code(result: object) -> int:
+    """Map a command result to an exit code, printing string results."""
     if result is None:
         return 0
     if isinstance(result, int):
@@ -178,10 +200,15 @@ def _is_invalid_backend_choice(message: str) -> bool:
     return "--backend" in message and (
         ("Literal" in message and "python-api" in message)
         or "RuntimeBackend" in message
+        or ("Choose from:" in message and "python-api" in message)
     )
 
 
 def _format_cyclopts_error(error: CycloptsError) -> str:
+    """Return the error message, rewriting recognized invalid ``--backend`` messages.
+
+    The rewrite applies only when a quoted value is present.
+    """
     message = str(error)
     if _is_invalid_backend_choice(message):
         parts = message.split('"')
