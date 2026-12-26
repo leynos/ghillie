@@ -806,8 +806,10 @@ recorded was rolled back, and the failure event is the whole record. Never log
 a change at the point the row is written; it could be undone before the
 transaction ends.
 
-Metrics and tracing are not part of this module: the repository has no metrics
-or tracing infrastructure, and issue #219 tracks that remainder.
+The OpenTelemetry adapter in `ghillie/telemetry.py` also exports bounded
+metrics and spans when configured. The in-memory SDK tests in
+`tests/unit/test_estate_telemetry.py` exercise import and sync without a
+collector. Keep credentials, driver messages and catalogue data out of spans.
 
 ## Estate control-plane adapters
 

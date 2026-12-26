@@ -22,6 +22,9 @@ dependencies = [
     "sqlalchemy>=2.0.51",
     "aiosqlite>=0.22.1",
     "dramatiq>=2.2.0",
+    "opentelemetry-api>=1.35,<2",
+    "opentelemetry-sdk>=1.35,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.35,<2",
     "httpx>=0.27.0",
     "falcon>=4.3.1,<5.0.0",
     "granian>=2.7.9,<3.0.0",
@@ -203,10 +206,11 @@ reason = "Falcon passes these middleware hooks the request, response, resource, 
 [[tool.skylos.dead_code.entrypoints]]
 type = "parameter"
 full_name = [
+    "ghillie.api.estate.observability.EstateOutcomeMiddleware.process_request.resp",
     "ghillie.api.estate.observability.EstateOutcomeMiddleware.process_response.resource",
     "ghillie.api.estate.observability.EstateOutcomeMiddleware.process_response.req_succeeded",
 ]
-reason = "Falcon passes the response hook the request, response, resource, and success flag positionally; the outcome recorder reads only the request and the response status and must keep the names its protocol declares."
+reason = "Falcon ASGI supplies both request and response to the timing hook and adds resource and success to the response hook. Timing uses only the request context and outcome recording reads the final response status."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
@@ -369,6 +373,7 @@ prefixes = [
     "ghillie.github.noise",
     "ghillie.github.observability",
     "ghillie.logging",
+    "ghillie.telemetry",
     "ghillie.registry",  # generic — all ghillie.registry.* leaf entries must precede this
     "ghillie.reporting.config",
     "ghillie.reporting.errors",

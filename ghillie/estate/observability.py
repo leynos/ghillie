@@ -27,6 +27,7 @@ import enum
 import time
 import typing as typ
 
+from ghillie import telemetry
 from ghillie.logging import get_logger, log_info
 
 if typ.TYPE_CHECKING:
@@ -179,6 +180,12 @@ class MutationRecorder:
             for an attempt that did not complete.
 
         """
+        elapsed = self._elapsed_ms(record.started)
+        telemetry.observe(
+            "estate.mutation",
+            elapsed / 1000,
+            {"operation": record.operation, "outcome": outcome},
+        )
         log_info(
             logger,
             "%s estate_key=%r commit_sha=%r dry_run=%s %s duration_ms=%.1f outcome=%s",
@@ -187,7 +194,7 @@ class MutationRecorder:
             record.commit_sha or "-",
             record.dry_run,
             details,
-            self._elapsed_ms(record.started),
+            elapsed,
             outcome,
         )
 
@@ -215,6 +222,12 @@ class MutationRecorder:
             summary for an attempt that did not complete.
 
         """
+        elapsed = self._elapsed_ms(record.started)
+        telemetry.observe(
+            "estate.mutation",
+            elapsed / 1000,
+            {"operation": "estate.set-ingestion", "outcome": outcome},
+        )
         log_info(
             logger,
             "estate.set-ingestion owner=%r name=%r enabled=%s %s "
@@ -223,7 +236,7 @@ class MutationRecorder:
             record.name,
             record.enabled,
             details,
-            self._elapsed_ms(record.started),
+            elapsed,
             outcome,
         )
 
