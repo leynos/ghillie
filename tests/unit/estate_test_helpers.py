@@ -46,6 +46,9 @@ from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ghillie.api.app import AppDependencies, create_app
+from ghillie.api.estate.decode import decode_import
+from ghillie.api.estate.schemas import ImportCatalogueRequest
+from ghillie.estate.adapters import CatalogueAdapter, RegistryAdapter
 from ghillie.estate.models import (
     CatalogueImportRequest,
     CatalogueImportSummary,
@@ -272,7 +275,9 @@ def build_service(
     registry: RepositoryRegistryService,
 ) -> EstateManagementService:
     """Build the estate service under test."""
-    return EstateManagementService(session_factory, registry=registry)
+    return EstateManagementService(
+        CatalogueAdapter(session_factory), registry=RegistryAdapter(registry)
+    )
 
 
 def catalogue_document(
@@ -318,10 +323,13 @@ async def import_catalogue(
     # reach the importer so rejection tests exercise the real validation path.
     catalogue_yaml = overrides.get("catalogue_yaml")
     document = catalogue_document() if catalogue_yaml is None else catalogue_yaml
-    request = CatalogueImportRequest(
-        catalogue_yaml=document,
-        commit_sha=overrides.get("commit_sha", "c1"),
-        estate_name=overrides.get("estate_name", "Demo"),
+    request = await decode_import(
+        overrides.get("estate_key", "demo"),
+        ImportCatalogueRequest(
+            catalogue_yaml=document,
+            commit_sha=overrides.get("commit_sha", "c1"),
+            estate_name=overrides.get("estate_name", "Demo"),
+        ),
         dry_run=overrides.get("dry_run", False),
     )
     return await service.import_catalogue(overrides.get("estate_key", "demo"), request)

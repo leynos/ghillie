@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import typing as typ
 
+from ghillie.estate.adapters import CatalogueAdapter, RegistryAdapter
 from ghillie.estate.service import EstateManagementService
 from ghillie.evidence import EvidenceBundleService
 from ghillie.registry.service import RepositoryRegistryService
@@ -60,7 +61,9 @@ def build_estate_service(
 
     """
     registry = RepositoryRegistryService(session_factory, session_factory)
-    return EstateManagementService(session_factory, registry=registry)
+    return EstateManagementService(
+        CatalogueAdapter(session_factory), registry=RegistryAdapter(registry)
+    )
 
 
 def build_reporting_service(

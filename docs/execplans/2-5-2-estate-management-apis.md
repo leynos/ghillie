@@ -7,6 +7,13 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (2026-11-21)
 
+Follow-up #233 revises EP-M2 and EP-M3 after #217. The HTTP adapter now decodes
+the YAML off the event loop and records any pre-dispatch failure under D21. The
+service receives a validated catalogue and coordinates the `EstateCatalogue` and
+`EstateRegistry` ports. The composition root supplies their persistence
+adapters. Earlier progress entries describe the original implementation. The
+HTTP schema and per-estate locking policy are unchanged.
+
 This plan implements roadmap Task 2.5.2 (tracked on the branch
 `2-5-2-estate-management-apis`). It was approved by a human on 2026-11-03 and
 implementation began the same day. It has been revised once after an

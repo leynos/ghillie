@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from .import_result import CatalogueImportResult
 from .loader import load_catalogue
 from .storage import (
     CatalogueImportRecord,
@@ -41,7 +42,7 @@ if typ.TYPE_CHECKING:
 
     from .models import Catalogue
 
-from .import_changes import CatalogueImportResult, set_if_changed
+from .import_changes import set_if_changed
 from .reconciliation import (
     ComponentReconciler,
     reconcile_edges,

@@ -36,6 +36,7 @@ from tests.unit.estate_test_helpers import (
     EmptyEstateManagement,
     FakeEstateManagement,
     build_estate_client,
+    catalogue_document,
 )
 
 if typ.TYPE_CHECKING:
@@ -51,7 +52,7 @@ _EVENT_NAME = "estate.http.outcome"
 _IMPORT_BODY = {
     "commit_sha": "c1",
     "estate_name": "Demo",
-    "catalogue_yaml": "version: 1\n",
+    "catalogue_yaml": catalogue_document(),
 }
 
 
