@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import socket
 import tempfile
 import typing as typ
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, text
+from sqlalchemy import URL, event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -80,13 +79,6 @@ def _should_use_pglite() -> bool:
     return target != "sqlite" and _PGLITE_AVAILABLE
 
 
-def _find_free_port() -> int:
-    """Find an available TCP port for a temporary Postgres instance."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
@@ -136,14 +128,19 @@ def _start_worker(stack: contextlib.ExitStack) -> str:
     tmp_path = Path(
         stack.enter_context(tempfile.TemporaryDirectory(prefix="worker-db-"))
     )
-    port = _find_free_port()
+    # Each private directory owns its listener even if workers start together.
+    # A free TCP port could be claimed by a peer before Node binds it.
     pglite_config = PGliteConfig(
-        use_tcp=True,
-        tcp_host="127.0.0.1",
-        tcp_port=port,
+        socket_path=str(tmp_path / ".s.PGSQL.5432"),
         work_dir=tmp_path / "pglite",
     )
-    url = f"postgresql+asyncpg://postgres:postgres@127.0.0.1:{port}/postgres"
+    url = URL.create(
+        "postgresql+asyncpg",
+        username="postgres",
+        password="postgres",  # noqa: S106 - fixed credentials for the private test socket
+        database="postgres",
+        query={"host": str(tmp_path)},
+    ).render_as_string(hide_password=False)
     stack.enter_context(PGliteManager(pglite_config))
     asyncio.run(asyncio.wait_for(_probe_worker(url), timeout=5))
     return url
@@ -184,7 +181,7 @@ def _close_local_socket(connection: AdaptedConnection, _record: object) -> None:
 
 def _local_engine(url: str, *, pooled: bool = False) -> AsyncEngine:
     """Terminate bridge sockets promptly when closing a local pool."""
-    # The loopback bridge cannot negotiate TLS. External URLs keep their defaults.
+    # The private bridge cannot negotiate TLS. External URLs keep their defaults.
     engine = create_async_engine(
         url, poolclass=None if pooled else NullPool, connect_args={"ssl": False}
     )

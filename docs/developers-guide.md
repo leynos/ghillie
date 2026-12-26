@@ -1230,9 +1230,13 @@ timeout without hiding a slow schema reset or query inside that test.
 
 Ghillie pins [Phlump](https://github.com/leynos/phlump), a fork of py-pglite,
 in the development environment. Its bridge accepts new connections while old
-sockets close. Only the local loopback connection disables TLS. PGlite
-serializes transactions, so tests that require overlapping writers run only
-against an explicitly selected external Postgres instance.
+sockets close. Each worker uses a Unix socket named `.s.PGSQL.5432` in its own
+temporary directory. The server and both probes share that directory, so a
+competing worker cannot claim a TCP port between selection and startup. Use a
+short temporary directory on a filesystem that supports Unix sockets. Only the
+local socket connection disables TLS. PGlite serializes transactions, so tests
+that require overlapping writers run only against an explicitly selected
+external Postgres instance.
 
 To require PGlite and fail on any startup or reconnect error, run the same
 checks as CI with Node.js and npm installed. The first command injects a

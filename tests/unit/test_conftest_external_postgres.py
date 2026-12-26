@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import typing as typ
+from pathlib import Path
 from unittest import mock
 
 import pytest
 from sqlalchemy import event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests import conftest
@@ -218,3 +221,24 @@ async def test_worker_probe_reconnects_without_initialising_storage(
     assert statements == ["SELECT 1", "SELECT 1"]
     assert len(connections) == 2
     assert connections[0] is not connections[1]
+
+
+@pytest.mark.skipif(not conftest._PGLITE_AVAILABLE, reason="requires py-pglite")
+def test_workers_use_private_socket_directories() -> None:
+    """Two workers sharing a PostgreSQL port number must have distinct listeners."""
+    with (
+        contextlib.ExitStack() as stack,
+        mock.patch.object(conftest, "PGliteManager") as manager,
+        mock.patch.object(conftest, "_probe_worker"),
+    ):
+        urls = [make_url(conftest._start_worker(stack)) for _ in range(2)]
+        directories = [Path(str(url.query.get("host", ""))) for url in urls]
+        assert len(set(directories)) == 2, "workers must never share a socket"
+        for directory, call in zip(directories, manager.call_args_list, strict=True):
+            config = call.args[0]
+            assert not config.use_tcp, "an ephemeral TCP port can be claimed by a peer"
+            assert directory.is_dir(), "the private directory must survive startup"
+            assert Path(config.socket_path) == directory / ".s.PGSQL.5432", (
+                "the client and server must use the same worker directory"
+            )
+    assert not any(path.exists() for path in directories), "worker sockets must close"
