@@ -95,6 +95,9 @@ class CatalogueImportRequest:
     commit_sha: str
     estate_name: str | None = None
     dry_run: bool = False
+    # The HTTP decoder starts D21 timing before parsing. Direct callers use
+    # the service clock when there is no adapter-side interval to preserve.
+    started_at: float | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

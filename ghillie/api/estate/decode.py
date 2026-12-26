@@ -51,4 +51,6 @@ async def decode_import(
             mutation, outcome=outcome, details=failure_details(exc)
         )
         raise
-    return CatalogueImportRequest(catalogue, body.commit_sha, body.estate_name, dry_run)
+    return CatalogueImportRequest(
+        catalogue, body.commit_sha, body.estate_name, dry_run, mutation.started
+    )

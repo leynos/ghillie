@@ -33,6 +33,7 @@ from ghillie.estate.errors import (
     InvalidEstateKeyError,
     StorageUnavailableError,
 )
+from ghillie.estate.models import CatalogueImportRequest
 from ghillie.estate.observability import MutationRecorder
 from ghillie.estate.service import EstateManagementService
 from tests.helpers.femtologging_capture import capture_femto_logs
@@ -647,10 +648,39 @@ async def test_the_service_times_records_with_the_injected_clock(
     )
 
     with capture_femto_logs("ghillie.estate.observability") as logs:
-        await import_catalogue(service)
+        request = CatalogueImportRequest(
+            parse_catalogue_text(catalogue_document()), "c1"
+        )
+        await service.import_catalogue("demo", request)
         logs.wait_for_timeout()
 
     [line] = _mutation_lines(logs, "estate.import")
     assert "duration_ms=250.0" in line, (
         "the record should take its duration from the injected clock"
     )
+
+
+@pytest.mark.asyncio
+async def test_import_duration_includes_successful_decode(
+    session_factory: async_sessionmaker[AsyncSession],
+    registry: RepositoryRegistryService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the parsing interval in the one terminal import record."""
+    clock = _TickingClock(step=0.25)
+    recorder = MutationRecorder(clock=clock)
+    monkeypatch.setattr("ghillie.api.estate.decode.MutationRecorder", lambda: recorder)
+    service = EstateManagementService(
+        CatalogueAdapter(session_factory),
+        registry=RegistryAdapter(registry),
+        recorder=recorder,
+    )
+    body = ImportCatalogueRequest(catalogue_yaml=catalogue_document(), commit_sha="c1")
+    with capture_femto_logs("ghillie.estate.observability") as logs:
+        request = await decode_import("demo", body, dry_run=False)
+        clock()
+        await service.import_catalogue("demo", request)
+        logs.wait_for_timeout()
+
+    [line] = _mutation_lines(logs, "estate.import")
+    assert "duration_ms=750.0" in line

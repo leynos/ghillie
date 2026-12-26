@@ -197,7 +197,9 @@ class FakeEstateManagement:
         self, estate_key: str, request: CatalogueImportRequest
     ) -> CatalogueImportSummary:
         """Record and return a fixed import summary."""
-        self.imports.append({"estate_key": estate_key, **dataclasses.asdict(request)})
+        import_arguments = dataclasses.asdict(request)
+        import_arguments.pop("started_at")
+        self.imports.append({"estate_key": estate_key, **import_arguments})
         return CatalogueImportSummary(
             estate_key=estate_key,
             commit_sha=request.commit_sha,

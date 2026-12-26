@@ -7,6 +7,7 @@ is covered by ``test_api_estate_errors.py``; repository listing and ingestion
 toggles are covered by ``test_api_repository_resources.py``.
 """
 
+import asyncio
 import datetime as dt
 import http
 import json
@@ -18,6 +19,7 @@ import pytest
 from ghillie.api.app import AppDependencies, create_app
 from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.estate.models import EstateSummary, PageRequest
+from tests.helpers.femtologging_capture import capture_femto_logs
 from tests.unit.estate_test_helpers import (
     FakeEstateManagement,
     build_estate_client,
@@ -199,6 +201,30 @@ _IMPORT_BODY = {
     "estate_name": "Demo",
     "catalogue_yaml": catalogue_document(),
 }
+
+
+def test_cancellation_during_decode_never_dispatches_import(
+    client: falcon.testing.TestClient,
+    service: FakeEstateManagement,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Record one cancelled parse without entering the estate service."""
+
+    async def cancel(_parser: object, _document: str) -> typ.Never:
+        """Simulate cancellation while the parser is off the event loop."""
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr("ghillie.api.estate.decode.asyncio.to_thread", cancel)
+    with capture_femto_logs("ghillie.estate.observability") as logs:
+        with pytest.raises(asyncio.CancelledError):
+            client.simulate_post("/estates/demo/catalogue-import", json=_IMPORT_BODY)
+        logs.wait_for_timeout()
+    assert service.imports == []
+    lines = [
+        record.message for record in logs.records if "estate.import" in record.message
+    ]
+    assert len(lines) == 1
+    assert "outcome=cancelled" in lines[0]
 
 
 def test_import_returns_the_documented_envelope(
