@@ -148,6 +148,7 @@ def main(
                 remaining or ["--help"],
                 exit_on_error=False,
                 print_error=False,
+                result_action="return_value",
             )
     except CycloptsError as exc:
         print(f"Error: {_format_cyclopts_error(exc)}", file=sys.stderr)
@@ -199,6 +200,7 @@ def _is_invalid_backend_choice(message: str) -> bool:
     return "--backend" in message and (
         ("Literal" in message and "python-api" in message)
         or "RuntimeBackend" in message
+        or ("Choose from:" in message and "python-api" in message)
     )
 
 
