@@ -52,5 +52,9 @@ async def decode_import(
         )
         raise
     return CatalogueImportRequest(
-        catalogue, body.commit_sha, body.estate_name, dry_run, mutation.started
+        catalogue,
+        body.commit_sha,
+        body.estate_name,
+        dry_run,
+        recorder.elapsed_seconds(mutation),
     )

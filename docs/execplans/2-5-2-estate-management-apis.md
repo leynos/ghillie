@@ -1813,9 +1813,10 @@ expert-panel review.
   collaborator choice after PR-B and PR-C landed. The service now accepts the
   `EstateCatalogue` and `EstateRegistry` driven ports. The composition root
   injects their storage adapters, and the HTTP decoder parses the upload before
-  calling the service. For a successful decode, the request carries the D21
-  start instant through that boundary so one terminal duration includes
-  parsing. A failed or cancelled decode records its own terminal line.
+  calling the service. For a successful decode, the request carries the elapsed
+  decode interval through that boundary. The service adds it to its own clock's
+  interval for one D21 terminal duration; the clocks need no common origin. A
+  failed or cancelled decode records its own terminal line.
 - D10, Vidai Mock is not used: no inference service is involved. The
   end-to-end test does not configure a status model at all (D13).
 - D11, ADR-005 records D3 ("Registry sync preserves operator ingestion

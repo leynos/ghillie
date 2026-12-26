@@ -11,6 +11,7 @@ import gc
 import typing as typ
 import weakref
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import (
@@ -20,6 +21,7 @@ from sqlalchemy.exc import (
     SQLAlchemyError,
 )
 
+from ghillie.api.app import AppDependencies, create_app
 from ghillie.api.estate.decode import decode_import
 from ghillie.api.estate.schemas import ImportCatalogueRequest
 from ghillie.catalogue.importer import CatalogueImporter, CatalogueImportResult
@@ -666,21 +668,32 @@ async def test_import_duration_includes_successful_decode(
     registry: RepositoryRegistryService,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep the parsing interval in the one terminal import record."""
-    clock = _TickingClock(step=0.25)
-    recorder = MutationRecorder(clock=clock)
-    monkeypatch.setattr("ghillie.api.estate.decode.MutationRecorder", lambda: recorder)
+    """HTTP parsing and service clocks need no shared epoch or recorder."""
+    decode_clock = _TickingClock(step=0.25)
+    for _ in range(4):
+        decode_clock()
+    decode_recorder = MutationRecorder(clock=decode_clock)
+    service_recorder = MutationRecorder(clock=_TickingClock(step=0.5))
+    monkeypatch.setattr(
+        "ghillie.api.estate.decode.MutationRecorder", lambda: decode_recorder
+    )
     service = EstateManagementService(
         CatalogueAdapter(session_factory),
         registry=RegistryAdapter(registry),
-        recorder=recorder,
+        recorder=service_recorder,
     )
-    body = ImportCatalogueRequest(catalogue_yaml=catalogue_document(), commit_sha="c1")
+    app = create_app(AppDependencies(estate_service=service))
+    transport = httpx.ASGITransport(app=typ.cast("typ.Any", app))
     with capture_femto_logs("ghillie.estate.observability") as logs:
-        request = await decode_import("demo", body, dry_run=False)
-        clock()
-        await service.import_catalogue("demo", request)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/estates/demo/catalogue-import",
+                json={"catalogue_yaml": catalogue_document(), "commit_sha": "c1"},
+            )
         logs.wait_for_timeout()
 
+    assert response.status_code == 200
     [line] = _mutation_lines(logs, "estate.import")
     assert "duration_ms=750.0" in line

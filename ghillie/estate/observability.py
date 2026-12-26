@@ -155,6 +155,10 @@ class MutationRecorder:
             started=self._clock(),
         )
 
+    def elapsed_seconds(self, record: MutationRecord) -> float:
+        """Measure an adapter interval on this recorder's own clock."""
+        return self._clock() - record.started
+
     def record_mutation(
         self,
         record: MutationRecord,

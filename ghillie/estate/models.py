@@ -88,6 +88,9 @@ class CatalogueImportRequest:
         estate after its key.
     dry_run:
         When true, report the counts without persisting them.
+    decode_duration_seconds:
+        Time spent decoding before dispatch, measured by the adapter's clock.
+        ``None`` means a direct caller with no adapter decoding interval.
 
     """
 
@@ -95,9 +98,7 @@ class CatalogueImportRequest:
     commit_sha: str
     estate_name: str | None = None
     dry_run: bool = False
-    # The HTTP decoder starts D21 timing before parsing. Direct callers use
-    # the service clock when there is no adapter-side interval to preserve.
-    started_at: float | None = None
+    decode_duration_seconds: float | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

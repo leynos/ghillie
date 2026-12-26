@@ -172,10 +172,13 @@ class EstateManagementService:
             commit_sha=request.commit_sha,
             dry_run=request.dry_run,
         )
-        if request.started_at is not None:
-            # The adapter already timed parsing. Keep its start instant for
-            # the only terminal record, including failed and skipped imports.
-            mutation = dataclasses.replace(mutation, started=request.started_at)
+        if request.decode_duration_seconds is not None:
+            # Translate an adapter interval into this recorder's clock. Its
+            # absolute readings may have a different origin from the decoder.
+            mutation = dataclasses.replace(
+                mutation,
+                started=mutation.started - request.decode_duration_seconds,
+            )
         try:
             validate_estate_key_reference(estate_key)
             async with self._lock_for(estate_key):
