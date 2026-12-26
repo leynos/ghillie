@@ -16,7 +16,7 @@ import collections.abc as cabc
 import dataclasses
 import typing as typ
 
-from ghillie.catalogue.importer import CatalogueImporter
+from ghillie.catalogue.import_service import CatalogueImporter
 from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.catalogue.models import Catalogue
 from ghillie.estate.observability import MutationRecorder

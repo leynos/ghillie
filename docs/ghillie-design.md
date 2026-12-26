@@ -229,6 +229,11 @@ correctly, regardless of the underlying compliance check that generated it.
 
 ### 3.4 Estate catalogue constraints (Step 1.1)
 
+The public `ghillie.catalogue.importer` module re-exports the import API.
+`import_service` owns transactions and idempotency, `reconciliation` applies
+changes and counts them, and `import_actor` owns Dramatiq registration and
+worker caching. The watcher enqueues jobs through this inbound adapter.
+
 - Catalogue files are parsed with a YAML 1.2 loader, so ambiguous scalars such
   as `on` stay as strings. This avoids silent type flips when repository
   branches or labels resemble boolean values.
