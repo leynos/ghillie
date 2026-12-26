@@ -33,6 +33,29 @@ class Instruments:
         }
 
 
+class _Shutdownable(typ.Protocol):
+    """The SDK providers and workers share this cleanup method."""
+
+    def shutdown(self) -> None:
+        """Release background export work."""
+
+
+def _noop_instruments() -> Instruments:
+    """Keep application work observable through logs when export is unavailable."""
+    return Instruments(
+        metrics.NoOpMeterProvider().get_meter("ghillie"),
+        trace.NoOpTracerProvider().get_tracer("ghillie"),
+    )
+
+
+def _shutdown_started(*resources: _Shutdownable | None) -> None:
+    """Clean up a partially constructed SDK without hiding its failure."""
+    for resource in resources:
+        if resource is not None:
+            with contextlib.suppress(Exception):
+                resource.shutdown()
+
+
 @functools.cache
 def instruments() -> Instruments:
     """Start background exporters only when a collector is configured."""
@@ -40,31 +63,42 @@ def instruments() -> Instruments:
         not os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
         or os.getenv("OTEL_SDK_DISABLED", "").lower() == "true"
     ):
-        return Instruments(
-            metrics.NoOpMeterProvider().get_meter("ghillie"),
-            trace.NoOpTracerProvider().get_tracer("ghillie"),
+        return _noop_instruments()
+
+    metric_reader = None
+    span_processor = None
+    meters = None
+    traces = None
+    try:
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
+            OTLPMetricExporter,
         )
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+            OTLPSpanExporter,
+        )
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-    from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
-        OTLPMetricExporter,
-    )
-    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-    from opentelemetry.sdk.metrics import MeterProvider
-    from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
-    from opentelemetry.sdk.resources import Resource
-    from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-    resource = Resource.create(
-        {"service.name": os.getenv("OTEL_SERVICE_NAME", "ghillie")}
-    )
-    meters = MeterProvider(
-        resource=resource,
-        metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())],
-    )
-    traces = TracerProvider(resource=resource)
-    traces.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-    return Instruments(meters.get_meter("ghillie"), traces.get_tracer("ghillie"))
+        resource = Resource.create(
+            {"service.name": os.getenv("OTEL_SERVICE_NAME", "ghillie")}
+        )
+        metric_exporter = OTLPMetricExporter()
+        span_exporter = OTLPSpanExporter()
+        metric_reader = PeriodicExportingMetricReader(metric_exporter)
+        span_processor = BatchSpanProcessor(span_exporter)
+        meters = MeterProvider(resource=resource, metric_readers=[metric_reader])
+        traces = TracerProvider(resource=resource)
+        traces.add_span_processor(span_processor)
+        return Instruments(meters.get_meter("ghillie"), traces.get_tracer("ghillie"))
+    except Exception:  # noqa: BLE001
+        # Export is optional. SDK and exporter constructors can reject an
+        # environment value. Close any workers started before a later failure.
+        # Neither problem may stop persistence or the D21 terminal log.
+        _shutdown_started(traces, meters, span_processor, metric_reader)
+        return _noop_instruments()
 
 
 def observe(scope: str, duration: float, labels: dict[str, str]) -> None:

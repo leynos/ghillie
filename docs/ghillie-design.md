@@ -987,7 +987,11 @@ OpenTelemetry Python API, SDK and OTLP HTTP exporter. The process owns private
 providers and enables background export only with a configured collector. With
 export disabled, no-op instruments leave D21 and D31 logging in place. A sync
 records its outcome and latency once. Only completed runs contribute repository
-totals, with dry runs distinguished from writes.
+totals, with dry runs distinguished from writes. SDK initialization failures
+also select no-op instruments, so a bad exporter setting cannot interrupt
+persistence or suppress a terminal log. Unexpected errors and cancellation
+record bounded sync outcomes and durations without publishing rolled-back
+repository totals.
 
 `ghillie/api/estate/observability.py` owns the outcome vocabulary and the
 emitter, and `EstateOutcomeMiddleware` in the same module records the event. It

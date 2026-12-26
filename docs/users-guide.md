@@ -1196,7 +1196,9 @@ export OTEL_SERVICE_NAME=ghillie
 
 The SDK sends protobuf data to `/v1/metrics` and `/v1/traces`. Leave the
 endpoint unset or set `OTEL_SDK_DISABLED=true` to disable export. Restart the
-process after changing configuration. Structured logs remain available.
+process after changing configuration. If the configured SDK cannot start (for
+example, an invalid export interval), Ghillie continues with no-op instruments;
+the import or sync still runs and its structured terminal log remains available.
 
 For each of `ghillie.estate.http`, `ghillie.estate.mutation` and
 `ghillie.registry.sync`, query the `.count` counter and the `.duration`
@@ -1204,7 +1206,8 @@ histogram in seconds. Group HTTP requests by operation, outcome and status
 class. Mutation metrics use operation and outcome. Sync metrics use outcome and
 `dry_run`. Filter `ghillie.registry.repositories` to `dry_run=false` for
 committed runs and group by `transition` to distinguish created, updated,
-deactivated, conflicted and left-disabled repositories.
+deactivated, conflicted and left-disabled repositories. Failed and cancelled
+syncs contribute an outcome count and duration, but no repository totals.
 
 ## GitHub ingestion observability (Task 1.3.4)
 

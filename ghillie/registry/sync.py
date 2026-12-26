@@ -25,6 +25,7 @@ Sync an estate and inspect the result::
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import time
 import typing as typ
@@ -113,6 +114,32 @@ def _record_totals(result: SyncResult, elapsed: float, *, dry_run: bool) -> None
         counter.add(total, {"transition": transition, "dry_run": mode})
 
 
+def _record_failed_sync(
+    estate_key: str,
+    *,
+    dry_run: bool,
+    elapsed: float,
+    error: Exception | asyncio.CancelledError,
+) -> None:
+    """Count one terminal failure without exposing private exception details."""
+    outcome = "cancelled" if isinstance(error, asyncio.CancelledError) else "failure"
+    if isinstance(error, RegistrySyncError):
+        reason = error.reason
+    elif isinstance(error, asyncio.CancelledError):
+        reason = "Sync cancelled"
+    else:
+        reason = "Unexpected sync failure"
+    telemetry.observe(
+        "registry.sync", elapsed, {"outcome": outcome, "dry_run": str(dry_run).lower()}
+    )
+    log_sync_failed(
+        estate_key,
+        dry_run=dry_run,
+        duration_seconds=elapsed,
+        reason=reason,
+    )
+
+
 async def sync_from_catalogue(
     catalogue_session_factory: SessionFactory,
     silver_session_factory: SessionFactory,
@@ -162,20 +189,13 @@ async def sync_from_catalogue(
                 plan,
                 options=resolved,
             )
-    except RegistrySyncError as exc:
-        # One failure event per run: both raise sites in the helpers above
-        # reach this caller, and the reason they carry is already sanitised.
-        elapsed = time.perf_counter() - started
-        telemetry.observe(
-            "registry.sync",
-            elapsed,
-            {"outcome": "failure", "dry_run": str(resolved.dry_run).lower()},
-        )
-        log_sync_failed(
+    except (Exception, asyncio.CancelledError) as exc:
+        # A failed transaction publishes no per-repository transitions.
+        _record_failed_sync(
             estate_key,
             dry_run=resolved.dry_run,
-            duration_seconds=elapsed,
-            reason=exc.reason,
+            elapsed=time.perf_counter() - started,
+            error=exc,
         )
         raise
     elapsed = time.perf_counter() - started
