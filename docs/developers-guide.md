@@ -1221,6 +1221,11 @@ that the bridge accepts a reconnect before the worker chooses its backend. Each
 test gets a fresh engine and a rebuilt public schema so even committed changes
 stay isolated.
 
+Workers provision PGlite during collection, before the first test's timeout
+begins. Collection-only runs and selections without database fixtures do not
+start a server. Server startup and shutdown can exceed an individual test's
+timeout without hiding a slow schema reset or query inside that test.
+
 ### Database backend selection
 
 Ghillie pins [Phlump](https://github.com/leynos/phlump), a fork of py-pglite,

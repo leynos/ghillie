@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import os
+import subprocess
+import sys
 import typing as typ
+from pathlib import Path
+from unittest import mock
 
 import pytest
 from sqlalchemy import event, text
@@ -17,6 +22,131 @@ _UNREACHABLE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:1/ghillie_t
 # A table that no storage layer creates, so its absence after setup proves the
 # reset dropped pre-existing state rather than merely adding tables.
 _RESET_PROBE_TABLE = "reset_probe"
+
+
+def test_collection_ignores_items_without_fixtures() -> None:
+    """Plugins can collect plain items without pytest's function fixture API."""
+    config = mock.Mock(spec=pytest.Config)
+    config.option = argparse.Namespace(collectonly=False, numprocesses=0)
+    conftest.pytest_collection_modifyitems(config, [mock.Mock(spec=pytest.Item)])
+    config.add_cleanup.assert_not_called()
+
+
+def test_slow_worker_start_precedes_test_timeout(tmp_path: Path) -> None:
+    """Run a slow server start before the first test's one-second budget."""
+    plugin = tmp_path / "slow_pglite.py"
+    plugin.write_text(
+        """import time
+from py_pglite import PGliteManager
+
+
+def pytest_configure(config):
+    original = PGliteManager.start
+
+    def start(self):
+        time.sleep(1.5)
+        return original(self)
+
+    PGliteManager.start = start
+""",
+        encoding="utf-8",
+    )
+    test_file = tmp_path / "test_worker_start.py"
+    test_file.write_text(
+        """import pytest
+
+
+@pytest.mark.timeout(1)
+def test_worker_start(worker_pglite_url):
+    assert worker_pglite_url is not None
+""",
+        encoding="utf-8",
+    )
+    repo = Path(__file__).resolve().parents[2]
+    env = os.environ | {
+        "GHILLIE_TEST_DB": "pglite",
+        "PYTHONPATH": os.pathsep.join((str(tmp_path), str(repo))),
+    }
+    completed = subprocess.run(  # noqa: S603 - fixed interpreter and test file
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--noconftest",
+            "-p",
+            "slow_pglite",
+            "-p",
+            "tests.conftest",
+            "-c",
+            str(repo / "pyproject.toml"),
+            "-q",
+            str(test_file),
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("mode", ["selection", "collect-only"])
+def test_unrun_database_fixtures_do_not_start_pglite(tmp_path: Path, mode: str) -> None:
+    """Only a worker executing a selected database test provisions PGlite."""
+    (tmp_path / "forbid_pglite.py").write_text(
+        """from py_pglite import PGliteManager
+
+
+def pytest_configure(config):
+    def fail_start(self):
+        raise AssertionError("unneeded PGlite startup")
+
+    PGliteManager.start = fail_start
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_selection.py").write_text(
+        """def test_plain():
+    assert True
+
+
+def test_database(worker_pglite_url):
+    assert worker_pglite_url is not None
+""",
+        encoding="utf-8",
+    )
+    repo = Path(__file__).resolve().parents[2]
+    args = ["--collect-only"] if mode == "collect-only" else ["-k", "test_plain"]
+    completed = subprocess.run(  # noqa: S603 - fixed interpreter and test file
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--noconftest",
+            "-p",
+            "forbid_pglite",
+            "-p",
+            "tests.conftest",
+            "-c",
+            str(repo / "pyproject.toml"),
+            "-q",
+            *args,
+            str(tmp_path / "test_selection.py"),
+        ],
+        cwd=repo,
+        env=os.environ
+        | {
+            "GHILLIE_TEST_DB": "pglite",
+            "PYTHONPATH": os.pathsep.join((str(tmp_path), str(repo))),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 async def _seed_reset_probe(url: str) -> None:

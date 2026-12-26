@@ -6,8 +6,11 @@ import asyncio
 import contextlib
 import os
 import socket
+import tempfile
 import typing as typ
+from pathlib import Path
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
@@ -25,9 +28,6 @@ from ghillie.logging import get_logger, log_warning
 from ghillie.silver import init_silver_storage
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
     from sqlalchemy.engine import AdaptedConnection
 
 try:
@@ -38,6 +38,7 @@ except ImportError:  # pragma: no cover - optional dependency
     _PGLITE_AVAILABLE = False
 
 logger = get_logger(__name__)
+_WORKER_PGLITE_URL: pytest.StashKey[str | None] = pytest.StashKey()
 
 
 class ExternalPostgresUnderXdistError(RuntimeError):
@@ -86,46 +87,72 @@ def _find_free_port() -> int:
         return sock.getsockname()[1]
 
 
-@pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def worker_pglite_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> typ.AsyncIterator[str | None]:
-    """Share a server per worker while keeping pools local to each test loop."""
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Start a selected worker's server before test setup timeouts begin."""
+    if config.option.collectonly or not items:
+        return
+    # Xdist's controller owns scheduling; only its workers collect tests.
+    if getattr(config.option, "numprocesses", None) and not hasattr(
+        config, "workerinput"
+    ):
+        return
+    if not any(
+        "worker_pglite_url" in getattr(item, "fixturenames", ()) for item in items
+    ):
+        return
+    config.stash[_WORKER_PGLITE_URL] = _provision_worker(config)
+
+
+def _provision_worker(config: pytest.Config) -> str | None:
+    """Respect the selected backend and retain a healthy server until shutdown."""
     required = os.getenv("GHILLIE_TEST_DB", "").lower() == "pglite"
     if required and not _PGLITE_AVAILABLE:
         message = "GHILLIE_TEST_DB=pglite requires py-pglite"
         raise RuntimeError(message)
     if not _should_use_pglite():
-        yield None
-        return
+        return None
 
-    tmp_path = tmp_path_factory.mktemp("worker-db")
-    port = _find_free_port()
-    work_dir = tmp_path / "pglite"
-    config = PGliteConfig(
-        use_tcp=True, tcp_host="127.0.0.1", tcp_port=port, work_dir=work_dir
+    try:
+        with contextlib.ExitStack() as stack:
+            url = _start_worker(stack)
+            config.add_cleanup(stack.pop_all().close)
+    except Exception as exc:
+        # Only initial availability may trigger fallback. A failed reset
+        # during a test must surface instead of silently changing backend.
+        if required:
+            raise
+        log_warning(
+            logger, "py-pglite unavailable, falling back to SQLite", exc_info=exc
+        )
+        return None
+    return url
+
+
+def _start_worker(stack: contextlib.ExitStack) -> str:
+    """Probe a private server before transferring ownership to pytest."""
+    tmp_path = Path(
+        stack.enter_context(tempfile.TemporaryDirectory(prefix="worker-db-"))
     )
-
+    port = _find_free_port()
+    pglite_config = PGliteConfig(
+        use_tcp=True,
+        tcp_host="127.0.0.1",
+        tcp_port=port,
+        work_dir=tmp_path / "pglite",
+    )
     url = f"postgresql+asyncpg://postgres:postgres@127.0.0.1:{port}/postgres"
-    with contextlib.ExitStack() as stack:
-        try:
-            stack.enter_context(PGliteManager(config))
-            # Reserve time for server shutdown and SQLite fallback within
-            # the first test's setup budget if reconnection stalls.
-            async with asyncio.timeout(5):
-                await _probe_worker(url)
-        except Exception as exc:
-            # Only initial availability may trigger fallback. A failed reset
-            # during a test must surface instead of silently changing backend.
-            if required:
-                raise
-            stack.close()
-            log_warning(
-                logger, "py-pglite unavailable, falling back to SQLite", exc_info=exc
-            )
-            yield None
-        else:
-            yield url
+    stack.enter_context(PGliteManager(pglite_config))
+    asyncio.run(asyncio.wait_for(_probe_worker(url), timeout=5))
+    return url
+
+
+@pytest.fixture(scope="session")
+def worker_pglite_url(pytestconfig: pytest.Config) -> str | None:
+    """Share a provisioned server per worker while test pools stay local."""
+    return pytestconfig.stash.get(_WORKER_PGLITE_URL, None)
 
 
 async def _init_all_storage(engine: AsyncEngine) -> None:
