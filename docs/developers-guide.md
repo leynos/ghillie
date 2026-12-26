@@ -1215,7 +1215,9 @@ make test
 ```
 
 Tests run in parallel using pytest-xdist. The test suite uses py-pglite for
-Postgres semantics when available, falling back to SQLite otherwise.
+Postgres semantics when available, falling back to SQLite otherwise. Each
+worker starts at most one PGlite server. Each test gets a fresh engine and a
+rebuilt public schema so even committed changes stay isolated.
 
 ### Database backend selection
 

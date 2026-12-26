@@ -8,11 +8,9 @@ import typing as typ
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests import conftest
-
-if typ.TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncEngine
 
 _UNREACHABLE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:1/ghillie_test"
 
@@ -100,3 +98,49 @@ def test_external_postgres_setup_works_serially() -> None:
     assert {"estates", "repositories"} <= tables, (
         "Setup must initialize the catalogue and Silver storage tables"
     )
+
+
+@pytest.fixture(scope="session")
+def worker_server(worker_pglite_url: str | None) -> str | None:
+    """Require a session lifetime through pytest scope checking."""
+    return worker_pglite_url
+
+
+@pytest.fixture
+def forbid_second_start(
+    worker_server: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail on per-test launches even when the worker fell back to SQLite."""
+
+    def fail_start(_manager: object) -> typ.Never:
+        """Bypass the optional backend's ordinary exception handler."""
+        pytest.fail("session_factory started a second PGlite server")
+
+    if conftest._PGLITE_AVAILABLE:
+        monkeypatch.setattr(conftest.PGliteManager, "start", fail_start)
+
+
+@pytest.mark.usefixtures("forbid_second_start")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attempt", [1, 2])
+async def test_worker_reuses_server_but_resets_schema(
+    session_factory: async_sessionmaker[AsyncSession],
+    worker_server: str | None,
+    attempt: int,
+) -> None:
+    """A committed table must disappear between uses of the same server."""
+    async with session_factory() as session:
+        engine = session.bind
+        assert isinstance(engine, AsyncEngine)
+        if worker_server is None:
+            assert engine.dialect.name == (
+                "postgresql" if conftest._external_postgres_url() else "sqlite"
+            )
+            return
+        assert engine.url.render_as_string(hide_password=False) == worker_server
+        assert _RESET_PROBE_TABLE not in await _public_tables(engine)
+        await session.execute(text("CREATE TABLE reset_probe (id integer)"))
+        await session.execute(
+            text("INSERT INTO reset_probe VALUES (:id)"), {"id": attempt}
+        )
+        await session.commit()
