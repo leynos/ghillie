@@ -272,7 +272,11 @@ def export_k8s_cronjobs(namespace: str = "ghillie") -> list[dict[str, Any]]:
                                             name,
                                         ],
                                         "envFrom": [
-                                            {"configMapRef": {"name": "ghillie-config"}},
+                                            {
+                                                "configMapRef": {
+                                                    "name": "ghillie-config"
+                                                }
+                                            },
                                             {"secretRef": {"name": "ghillie-secrets"}},
                                         ],
                                     }

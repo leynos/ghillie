@@ -444,7 +444,9 @@ async def main() -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     importer = CatalogueImporter(session_factory, estate_key="wildside")
-    await importer.import_path(Path("examples/wildside-catalogue.yaml"), commit_sha="abc123")
+    await importer.import_path(
+        Path("examples/wildside-catalogue.yaml"), commit_sha="abc123"
+    )
 
 
 asyncio.run(main())
@@ -684,9 +686,7 @@ async def main() -> None:
             machine_summary={"status": "on_track"},
         )
         if event_fact:
-            report.coverage_records.append(
-                ReportCoverage(event_fact_id=event_fact.id)
-            )
+            report.coverage_records.append(ReportCoverage(event_fact_id=event_fact.id))
 
         session.add_all([project, report])
         await session.commit()
@@ -744,7 +744,9 @@ async def main() -> None:
 
     # Import catalogue
     importer = CatalogueImporter(session_factory, estate_key="wildside")
-    await importer.import_path(Path("examples/wildside-catalogue.yaml"), commit_sha="v1")
+    await importer.import_path(
+        Path("examples/wildside-catalogue.yaml"), commit_sha="v1"
+    )
 
     # Sync to Silver
     service = RepositoryRegistryService(session_factory, session_factory)

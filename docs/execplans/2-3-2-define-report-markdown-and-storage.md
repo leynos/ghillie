@@ -317,6 +317,7 @@ Add `report_sink_path: Path | None = None` field to `ReportingConfig`. Update
 ```python
 report_sink_path: Path | None = None
 
+
 @classmethod
 def from_env(cls) -> ReportingConfig:
     # ... existing window_days parsing ...
@@ -324,6 +325,7 @@ def from_env(cls) -> ReportingConfig:
     report_sink_path: Path | None = None
     if raw_sink_path.strip():
         from pathlib import Path as P
+
         report_sink_path = P(raw_sink_path.strip())
     return cls(
         window_days=window_days,
@@ -421,6 +423,7 @@ Update `_build_service()` to create a `FilesystemReportSink` when
 report_sink: ReportSink | None = None
 if config.report_sink_path is not None:
     from ghillie.reporting.filesystem_sink import FilesystemReportSink
+
     report_sink = FilesystemReportSink(config.report_sink_path)
 ```
 

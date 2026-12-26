@@ -14,6 +14,7 @@ class enables callers to catch all domain failures without vendor leakage.
 class PaymentsError(Exception):
     """All payment-layer errors."""
 
+
 class CardDeclinedError(PaymentsError):  # ✅ ends with Error (N818)
     def __init__(self, code: str, *, retry_after: int | None = None):
         super().__init__(f"Card declined ({code})")
@@ -120,8 +121,8 @@ from ghillie.logging import format_log_message, get_logger
 logger = get_logger(__name__)
 
 # ❌ LOG issues
-logging.warn("deprecated")                       # warn() (LOG009)
-logging.error("bad root logger")                 # root logger usage (LOG015)
+logging.warn("deprecated")  # warn() (LOG009)
+logging.error("bad root logger")  # root logger usage (LOG015)
 
 # ✅ Correct
 logger.log("WARNING", format_log_message("Failed for user_id=%s", user_id))
@@ -208,7 +209,7 @@ def charge(amount_pennies: int, card_token: str) -> str:
     try:
         return gateway.charge(amount_pennies, card_token)
     except gateway.Timeout as exc:
-        raise PaymentsError("Gateway timeout") from exc      # ✅ TRY201
+        raise PaymentsError("Gateway timeout") from exc  # ✅ TRY201
     except gateway.CardDeclined as exc:
         raise CardDeclinedError(exc.code, retry_after=60) from exc
 ```
@@ -231,6 +232,7 @@ def must_have_key(d: dict, key: str) -> None:
     if key not in d:
         msg = f"Missing required key: {key!r}"
         raise KeyError(msg)
+
 
 logger.info("Dispatching order_id=%s to shop_id=%s", order_id, shop_id)  # structured
 ```
