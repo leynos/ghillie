@@ -105,13 +105,10 @@ async def worker_pglite_url(
     with contextlib.ExitStack() as stack:
         try:
             stack.enter_context(PGliteManager(config))
-            async with asyncio.timeout(20):
-                # Some socket bridges accept the first connection but omit
-                # server_version on reconnect. Check both before selecting one
-                # backend for the entire worker.
-                for _ in range(2):
-                    probe = await _reset_postgres(url, local=True)
-                    await probe.dispose()
+            # Reserve time for server shutdown and SQLite fallback within
+            # the first test's setup budget if reconnection stalls.
+            async with asyncio.timeout(5):
+                await _probe_worker(url)
         except Exception as exc:  # noqa: BLE001
             # Only initial availability may trigger fallback. A failed reset
             # during a test must surface instead of silently changing backend.
@@ -151,11 +148,27 @@ def _close_local_socket(connection: AdaptedConnection, _record: object) -> None:
     connection.driver_connection.terminate()
 
 
+def _local_engine(url: str) -> AsyncEngine:
+    """Terminate bridge sockets promptly when closing a local pool."""
+    engine = create_async_engine(url)
+    event.listen(engine.sync_engine, "close", _close_local_socket)
+    return engine
+
+
+async def _probe_worker(url: str) -> None:
+    """Detect bridges that omit server_version on the second connection."""
+    for _ in range(2):
+        engine = _local_engine(url)
+        try:
+            async with engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+        finally:
+            await engine.dispose()
+
+
 async def _reset_postgres(url: str, *, local: bool = False) -> AsyncEngine:
     """Rebuild the public schema in a database exclusive to this worker."""
-    engine = create_async_engine(url)
-    if local:
-        event.listen(engine.sync_engine, "close", _close_local_socket)
+    engine = _local_engine(url) if local else create_async_engine(url)
     try:
         async with engine.begin() as connection:
             await connection.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))

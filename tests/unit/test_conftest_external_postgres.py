@@ -7,7 +7,7 @@ import os
 import typing as typ
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests import conftest
@@ -144,3 +144,35 @@ async def test_worker_reuses_server_but_resets_schema(
             text("INSERT INTO reset_probe VALUES (:id)"), {"id": attempt}
         )
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_worker_probe_reconnects_without_initialising_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both probes must open new connections and issue only a read."""
+    statements: list[str] = []
+    connections: list[object] = []
+
+    def capture(connection: object, _record: object) -> None:
+        """Retain the underlying connection so its identity cannot be recycled."""
+        connections.append(connection)
+
+    def record(
+        _connection: object, _cursor: object, statement: str, *_args: object
+    ) -> None:
+        """Record all SQL issued by the availability check."""
+        statements.append(statement)
+
+    def local_engine(url: str) -> AsyncEngine:
+        """Use SQLite to observe the probe independently of PGlite availability."""
+        engine = conftest.create_async_engine(url)
+        event.listen(engine.sync_engine, "connect", capture)
+        event.listen(engine.sync_engine, "before_cursor_execute", record)
+        return engine
+
+    monkeypatch.setattr(conftest, "_local_engine", local_engine)
+    await conftest._probe_worker("sqlite+aiosqlite://")
+    assert statements == ["SELECT 1", "SELECT 1"]
+    assert len(connections) == 2
+    assert connections[0] is not connections[1]

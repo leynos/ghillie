@@ -1216,8 +1216,10 @@ make test
 
 Tests run in parallel using pytest-xdist. The test suite uses py-pglite for
 Postgres semantics when available, falling back to SQLite otherwise. Each
-worker starts at most one PGlite server. Each test gets a fresh engine and a
-rebuilt public schema so even committed changes stay isolated.
+worker starts at most one PGlite server. Two short, read-only connections check
+that the bridge accepts a reconnect before the worker chooses its backend. Each
+test gets a fresh engine and a rebuilt public schema so even committed changes
+stay isolated.
 
 ### Database backend selection
 
