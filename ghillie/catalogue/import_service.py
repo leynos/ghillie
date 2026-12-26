@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import typing as typ
+from pathlib import (
+    Path,  # noqa: TC003 - Runtime annotations are part of the public API.
+)
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import (
@@ -22,7 +25,6 @@ from .storage import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncSessionTransaction
 

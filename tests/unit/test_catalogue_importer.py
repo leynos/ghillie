@@ -33,6 +33,17 @@ EXPECTED_EDGES = 6
 EXPECTED_IMPORT_RECORDS = 2
 
 
+def test_importer_path_annotations_resolve_at_runtime() -> None:
+    """Public importer methods retain resolvable runtime annotations."""
+    import_path_hints = typ.get_type_hints(CatalogueImporter.import_path)
+    run_sync_hints = typ.get_type_hints(CatalogueImporter.run_sync)
+
+    assert import_path_hints["catalogue_path"] is Path
+    assert import_path_hints["return"] is CatalogueImportResult
+    assert run_sync_hints["catalogue_path"] is Path
+    assert run_sync_hints["return"] is CatalogueImportResult
+
+
 def test_importer_populates_and_idempotent(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
