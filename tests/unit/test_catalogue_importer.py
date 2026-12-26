@@ -23,6 +23,7 @@ from ghillie.catalogue import (
     RepositoryRecord,
     init_catalogue_storage,
 )
+from ghillie.catalogue.reconciliation import ensure_repository
 
 EXPECTED_PROJECTS = 2
 EXPECTED_COMPONENTS = 7
@@ -369,7 +370,6 @@ def test_ensure_repository_normalises_documentation_paths(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """Check duplicate documentation paths are dropped in first-seen order."""
-    importer = CatalogueImporter(session_factory)
 
     async def _create_repo(doc_paths: list[str]) -> RepositoryRecord:
         """Ensure a repository is stored for the component with ``doc_paths``."""
@@ -385,9 +385,7 @@ def test_ensure_repository_normalises_documentation_paths(
                 ),
             )
             result = CatalogueImportResult("default", None)
-            repository = importer._ensure_repository(
-                session, repo_index, component, result
-            )
+            repository = ensure_repository(session, repo_index, component, result)
             assert repository is not None
             await session.flush()
             return repository
@@ -405,7 +403,6 @@ def test_ensure_repository_updates_documentation_paths(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """Check ensuring an existing repository updates its documentation paths."""
-    importer = CatalogueImporter(session_factory)
 
     async def _create_and_update_repo() -> tuple[
         CatalogueImportResult, CatalogueImportResult, list[str]
@@ -423,9 +420,7 @@ def test_ensure_repository_updates_documentation_paths(
                 ),
             )
             first_result = CatalogueImportResult("default", None)
-            repository = importer._ensure_repository(
-                session, repo_index, component, first_result
-            )
+            repository = ensure_repository(session, repo_index, component, first_result)
             assert repository is not None
             await session.flush()
 
@@ -435,7 +430,7 @@ def test_ensure_repository_updates_documentation_paths(
                 "docs/adrs/",
             ]
             second_result = CatalogueImportResult("default", None)
-            importer._ensure_repository(session, repo_index, component, second_result)
+            ensure_repository(session, repo_index, component, second_result)
             await session.flush()
 
             return first_result, second_result, repository.documentation_paths
