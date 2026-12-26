@@ -11,6 +11,7 @@ import typing as typ
 import pytest
 from sqlalchemy import select
 
+from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.catalogue.storage import Estate
 from ghillie.estate.models import CatalogueImportRequest, RepositoryQuery
 from ghillie.silver.storage import Repository
@@ -54,7 +55,7 @@ async def _import_seed(service: EstateManagementService) -> None:
     await service.import_catalogue(
         _ESTATE_KEY,
         CatalogueImportRequest(
-            catalogue_yaml=_CATALOGUE,
+            catalogue=parse_catalogue_text(_CATALOGUE),
             commit_sha="seed",
             estate_name="Pagination",
         ),

@@ -14,6 +14,7 @@ from ghillie.estate.errors import InvalidEstateKeyError
 if typ.TYPE_CHECKING:
     import datetime as dt
 
+    from ghillie.catalogue.models import Catalogue
     from ghillie.registry.models import RepositoryInfo
 
 MAX_ESTATE_KEY_LENGTH = 64
@@ -78,10 +79,8 @@ class CatalogueImportRequest:
 
     Attributes
     ----------
-    catalogue_yaml:
-        Catalogue document as text. Parsing is a domain operation, so the port
-        carries the uploaded document rather than a parsed catalogue; see
-        :meth:`ghillie.estate.ports.EstateManagement.import_catalogue`.
+    catalogue:
+        Validated catalogue decoded by the caller.
     commit_sha:
         Commit the document was read from.
     estate_name:
@@ -92,7 +91,7 @@ class CatalogueImportRequest:
 
     """
 
-    catalogue_yaml: str
+    catalogue: Catalogue
     commit_sha: str
     estate_name: str | None = None
     dry_run: bool = False
@@ -343,3 +342,32 @@ def validate_estate_key_reference(estate_key: str) -> str:
         message = f"must contain between 1 and {MAX_ESTATE_KEY_LENGTH} characters"
         raise InvalidEstateKeyError(estate_key, message)
     return estate_key
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class EstateRow:
+    """An estate together with its most recent catalogue import.
+
+    Attributes
+    ----------
+    id:
+        Database identifier used to key the row's repository projections.
+    key:
+        Operator-facing estate key.
+    name:
+        Display name of the estate.
+    description:
+        Optional operator description, or ``None``.
+    last_import_commit_sha:
+        Commit of the latest catalogue import, or ``None`` if never imported.
+    last_imported_at:
+        Time of the latest catalogue import, or ``None`` if never imported.
+
+    """
+
+    id: str
+    key: str
+    name: str
+    description: str | None
+    last_import_commit_sha: str | None
+    last_imported_at: dt.datetime | None

@@ -93,14 +93,8 @@ class EstateManagement(typ.Protocol):
 
         Notes
         -----
-        ``request.catalogue_yaml`` carries the document as text rather than a
-        parsed catalogue. Parsing is a domain operation with its own failure
-        vocabulary: the service parses off the event loop and turns a malformed
-        document into :class:`~ghillie.estate.errors.CatalogueRejectedError`
-        with one issue per validation message. Keeping the text in the port
-        leaves that decision inside the domain instead of splitting validation
-        between a transport adapter and the importer; the importer itself
-        records only the estate and commit it processed, never the document.
+        The adapter supplies a decoded catalogue. The importer revalidates
+        structural invariants before writing.
 
         """
         ...

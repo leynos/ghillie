@@ -29,8 +29,8 @@ The importer:
 """
 
 from .import_actor import import_catalogue_job
+from .import_result import CatalogueImportResult
 from .import_service import CatalogueImporter, SessionFactory, build_importer_from_url
-from .reconciliation import CatalogueImportResult
 
 __all__ = [
     "CatalogueImportResult",

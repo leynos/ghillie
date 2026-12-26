@@ -5,7 +5,6 @@ history are catalogue-owned records. The estate service imports them through the
 ``outbound_adapter`` group.
 """
 
-import dataclasses
 import typing as typ
 
 from sqlalchemy import and_, func, select
@@ -13,10 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ghillie.catalogue.storage import CatalogueImportRecord, Estate
 from ghillie.estate.errors import InvalidPaginationError
+from ghillie.estate.models import EstateRow as EstateRow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import datetime as dt
 
     from sqlalchemy.sql.selectable import Subquery
 
@@ -51,35 +50,6 @@ def _require_bindable_offset(offset: int) -> None:
     if not 0 <= offset <= MAXIMUM_OFFSET:
         message = f"must be between 0 and {MAXIMUM_OFFSET}"
         raise InvalidPaginationError("offset", message)
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class EstateRow:
-    """An estate together with its most recent catalogue import.
-
-    Attributes
-    ----------
-    id:
-        Database identifier used to key the row's repository projections.
-    key:
-        Operator-facing estate key.
-    name:
-        Display name of the estate.
-    description:
-        Optional operator description, or ``None``.
-    last_import_commit_sha:
-        Commit of the latest catalogue import, or ``None`` if never imported.
-    last_imported_at:
-        Time of the latest catalogue import, or ``None`` if never imported.
-
-    """
-
-    id: str
-    key: str
-    name: str
-    description: str | None
-    last_import_commit_sha: str | None
-    last_imported_at: dt.datetime | None
 
 
 def _latest_import_subquery(

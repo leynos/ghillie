@@ -16,8 +16,13 @@ import httpx
 import pytest
 
 from ghillie.api.app import AppDependencies, create_app
+from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.estate.models import EstateSummary, PageRequest
-from tests.unit.estate_test_helpers import FakeEstateManagement, build_estate_client
+from tests.unit.estate_test_helpers import (
+    FakeEstateManagement,
+    build_estate_client,
+    catalogue_document,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -192,7 +197,7 @@ def test_list_estates_rejects_a_repeated_query_parameter(
 _IMPORT_BODY = {
     "commit_sha": "c1",
     "estate_name": "Demo",
-    "catalogue_yaml": "version: 1\n",
+    "catalogue_yaml": catalogue_document(),
 }
 
 
@@ -212,7 +217,7 @@ def test_import_returns_the_documented_envelope(
     assert service.imports == [
         {
             "estate_key": "demo",
-            "catalogue_yaml": "version: 1\n",
+            "catalogue": parse_catalogue_text(catalogue_document()),
             "commit_sha": "c1",
             "estate_name": "Demo",
             "dry_run": False,
@@ -240,7 +245,11 @@ def test_import_accepts_a_null_estate_name(
     """``estate_name`` is optional and may be null."""
     result = client.simulate_post(
         "/estates/demo/catalogue-import",
-        json={"commit_sha": "c1", "estate_name": None, "catalogue_yaml": "x"},
+        json={
+            "commit_sha": "c1",
+            "estate_name": None,
+            "catalogue_yaml": catalogue_document(),
+        },
     )
 
     assert result.status_code == http.HTTPStatus.OK, (
@@ -331,13 +340,13 @@ def _import_body_of_size(size: int) -> bytes:
     body's character count is well below its byte count. A limit enforced on
     characters instead of bytes would therefore accept an oversized body.
     """
-    body = {"commit_sha": "c1", "catalogue_yaml": ""}
+    body = {"commit_sha": "c1", "catalogue_yaml": catalogue_document() + "#"}
     padding = size - len(json.dumps(body, ensure_ascii=False).encode())
     assert padding >= 0, "the requested size must fit the envelope"
-    unit = "é\n"
+    unit = "é\n#"
     unit_bytes = len(json.dumps(unit, ensure_ascii=False).encode()) - 2
     repeats, remainder = divmod(padding, unit_bytes)
-    body["catalogue_yaml"] = unit * repeats + "x" * remainder
+    body["catalogue_yaml"] += unit * repeats + "x" * remainder
     encoded = json.dumps(body, ensure_ascii=False).encode()
     assert len(encoded) == size, "the helper must hit the requested byte size"
     return encoded
@@ -430,7 +439,7 @@ async def test_import_accepts_a_body_split_across_chunks() -> None:
     assert service.imports == [
         {
             "estate_key": "demo",
-            "catalogue_yaml": "version: 1\n",
+            "catalogue": parse_catalogue_text(catalogue_document()),
             "commit_sha": "c1",
             "estate_name": "Demo",
             "dry_run": False,

@@ -94,7 +94,7 @@ def _client(error: Exception) -> falcon.testing.TestClient:
     )
 
 
-_IMPORT_BODY = {"commit_sha": "c1", "catalogue_yaml": "version: 1\n"}
+_IMPORT_BODY = {"commit_sha": "c1", "catalogue_yaml": catalogue_document()}
 
 
 class _ErrorBody(typ.TypedDict, total=False):
@@ -316,7 +316,7 @@ async def test_over_long_field_is_invalid_input_through_the_real_service(
     transport = httpx.ASGITransport(app=typ.cast("typ.Any", app))
     body = {
         "commit_sha": "c1",
-        "catalogue_yaml": "version: 1\n",
+        "catalogue_yaml": catalogue_document(),
         "estate_name": "x" * 256,
     }
 
