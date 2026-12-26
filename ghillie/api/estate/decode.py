@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import typing as typ
 
+from ghillie import telemetry
 from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.catalogue.validation import CatalogueValidationError
 from ghillie.estate.models import CatalogueImportRequest, validate_estate_key_reference
@@ -87,7 +88,8 @@ async def decode_import(
     try:
         validate_estate_key_reference(estate_key)
         try:
-            catalogue = await asyncio.to_thread(active.parser, body.catalogue_yaml)
+            with telemetry.span("estate.parse_catalogue"):
+                catalogue = await asyncio.to_thread(active.parser, body.catalogue_yaml)
         except CatalogueValidationError as exc:
             raise catalogue_rejected(exc) from exc
     except (Exception, asyncio.CancelledError) as exc:

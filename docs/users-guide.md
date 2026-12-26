@@ -1183,6 +1183,29 @@ GHILLIE_TEST_DB=postgresql+asyncpg://user:password@host:port/database \
 
 See `docs/testing-sqlalchemy-with-pytest-and-py-pglite.md` for full guidance.
 
+## Export estate and registry telemetry
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the base address of an OpenTelemetry
+Protocol (OTLP) HTTP collector before starting the API or a sync worker. For a
+collector running on the same host, an example configuration is
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_SERVICE_NAME=ghillie
+```
+
+The SDK sends protobuf data to `/v1/metrics` and `/v1/traces`. Leave the
+endpoint unset or set `OTEL_SDK_DISABLED=true` to disable export. Restart the
+process after changing configuration. Structured logs remain available.
+
+For each of `ghillie.estate.http`, `ghillie.estate.mutation` and
+`ghillie.registry.sync`, query the `.count` counter and the `.duration`
+histogram in seconds. Group HTTP requests by operation, outcome and status
+class. Mutation metrics use operation and outcome. Sync metrics use outcome and
+`dry_run`. Filter `ghillie.registry.repositories` to `dry_run=false` for
+committed runs and group by `transition` to distinguish created, updated,
+deactivated, conflicted and left-disabled repositories.
+
 ## GitHub ingestion observability (Task 1.3.4)
 
 Ghillie emits structured log events for ingestion health monitoring. All events

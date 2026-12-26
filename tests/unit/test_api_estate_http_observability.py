@@ -239,14 +239,16 @@ async def test_middleware_records_only_estate_routes(
     """
     request = typ.cast(
         "falcon.asgi.Request",
-        types.SimpleNamespace(uri_template=uri_template, path=path),
+        types.SimpleNamespace(
+            uri_template=uri_template, path=path, context=types.SimpleNamespace()
+        ),
     )
     response = typ.cast("falcon.asgi.Response", types.SimpleNamespace(status_code=200))
 
     with capture_femto_logs(_LOGGER_NAME) as logs:
-        await EstateOutcomeMiddleware().process_response(
-            request, response, None, req_succeeded=True
-        )
+        middleware = EstateOutcomeMiddleware()
+        await middleware.process_request(request, response)
+        await middleware.process_response(request, response, None, req_succeeded=True)
         captured = _captured(logs)
 
     if expected_operation is None:

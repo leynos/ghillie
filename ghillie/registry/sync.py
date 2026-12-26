@@ -33,6 +33,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
+from ghillie import telemetry
 from ghillie.catalogue.storage import (
     ComponentRecord,
     Estate,
@@ -96,6 +97,22 @@ class SyncOptions:
     )
 
 
+def _record_totals(result: SyncResult, elapsed: float, *, dry_run: bool) -> None:
+    """Count only settled changes and keep projections distinct from writes."""
+    mode = str(dry_run).lower()
+    telemetry.observe("registry.sync", elapsed, {"outcome": "success", "dry_run": mode})
+    totals = {
+        "created": result.repositories_created,
+        "updated": result.repositories_updated,
+        "deactivated": result.repositories_deactivated,
+        "conflicted": len(result.repositories_conflicted),
+        "left_disabled": result.repositories_left_disabled_count,
+    }
+    counter = telemetry.instruments().repositories
+    for transition, total in totals.items():
+        counter.add(total, {"transition": transition, "dry_run": mode})
+
+
 async def sync_from_catalogue(
     catalogue_session_factory: SessionFactory,
     silver_session_factory: SessionFactory,
@@ -129,34 +146,44 @@ async def sync_from_catalogue(
     resolved = SyncOptions() if options is None else options
     started = time.perf_counter()
     try:
-        catalogue_repos, estate_id = await _load_catalogue_repositories_or_raise(
-            catalogue_session_factory,
-            estate_key,
-        )
+        with telemetry.span("registry.catalogue"):
+            catalogue_repos, estate_id = await _load_catalogue_repositories_or_raise(
+                catalogue_session_factory,
+                estate_key,
+            )
         plan = _SyncPlan(
             estate_key=estate_key,
             estate_id=estate_id,
             catalogue_repos=catalogue_repos,
         )
-        result = await _sync_catalogue_repositories_or_raise(
-            silver_session_factory,
-            plan,
-            options=resolved,
-        )
+        with telemetry.span("registry.silver"):
+            result = await _sync_catalogue_repositories_or_raise(
+                silver_session_factory,
+                plan,
+                options=resolved,
+            )
     except RegistrySyncError as exc:
         # One failure event per run: both raise sites in the helpers above
         # reach this caller, and the reason they carry is already sanitised.
+        elapsed = time.perf_counter() - started
+        telemetry.observe(
+            "registry.sync",
+            elapsed,
+            {"outcome": "failure", "dry_run": str(resolved.dry_run).lower()},
+        )
         log_sync_failed(
             estate_key,
             dry_run=resolved.dry_run,
-            duration_seconds=time.perf_counter() - started,
+            duration_seconds=elapsed,
             reason=exc.reason,
         )
         raise
+    elapsed = time.perf_counter() - started
+    _record_totals(result, elapsed, dry_run=resolved.dry_run)
     log_sync_completed(
         result,
         dry_run=resolved.dry_run,
-        duration_seconds=time.perf_counter() - started,
+        duration_seconds=elapsed,
     )
     return result
 

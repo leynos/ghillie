@@ -1,6 +1,6 @@
 """Metric-style events for the estate HTTP endpoints (D27).
 
-D27 deferred a telemetry platform, not the outcome events themselves. The
+The OTLP instruments complement the existing outcome events. The
 repository's existing convention, established by
 ``ghillie/github/observability.py`` and the D21 mutation records, is to emit
 metrics as structured single-line log events a log aggregator can count. This
@@ -23,8 +23,10 @@ from __future__ import annotations
 import enum
 import http
 import re
+import time
 import typing as typ
 
+from ghillie import telemetry
 from ghillie.logging import get_logger, log_error, log_info, log_warning
 
 if typ.TYPE_CHECKING:
@@ -223,6 +225,10 @@ class EstateOutcomeMiddleware:
     Non-estate routes, such as the health probes, are ignored.
     """
 
+    async def process_request(self, req: Request, resp: Response) -> None:
+        """Start timing before authentication and routing."""
+        req.context.estate_started = time.perf_counter()
+
     async def process_response(
         self,
         req: Request,
@@ -248,3 +254,12 @@ class EstateOutcomeMiddleware:
         if operation is None:
             return
         record_http_outcome(operation, resp.status_code)
+        telemetry.observe(
+            "estate.http",
+            time.perf_counter() - req.context.estate_started,
+            {
+                "operation": operation,
+                "outcome": classify_outcome(resp.status_code),
+                "status_class": status_class(resp.status_code),
+            },
+        )
