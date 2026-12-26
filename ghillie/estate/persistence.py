@@ -26,6 +26,7 @@ from sqlalchemy.exc import (
     SQLAlchemyError,
 )
 
+from ghillie import telemetry
 from ghillie.catalogue import queries
 from ghillie.estate.errors import (
     EstateConflictError,
@@ -67,6 +68,7 @@ as a storage outcome.
 async def _translate[ResultT](
     operation: cabc.Coroutine[object, object, ResultT],
     translator: FailureTranslator,
+    span_name: str,
 ) -> ResultT:
     """Await one store call, letting ``translator`` classify a failure.
 
@@ -75,6 +77,8 @@ async def _translate[ResultT](
     operation:
         Coroutine for the store call. ``async def`` calls do not run until they
         are awaited, so creating it cannot skip the translation below.
+    span_name:
+        Fixed name for this storage boundary.
     translator:
         Classification for a failure this operation can raise.
 
@@ -85,7 +89,8 @@ async def _translate[ResultT](
 
     """
     try:
-        return await operation
+        with telemetry.span(span_name):
+            return await operation
     except Exception as exc:
         translated = translator(exc)
         if translated is None:
@@ -173,6 +178,7 @@ async def list_estates(
     return await _translate(
         queries.list_estates(session_factory, limit=limit, offset=offset),
         _catalogue_failure,
+        "estate.list_estates",
     )
 
 
@@ -202,6 +208,7 @@ async def get_estate_by_key(
     return await _translate(
         queries.get_estate_by_key(session_factory, estate_key),
         _catalogue_failure,
+        "estate.get_estate_by_key",
     )
 
 
@@ -244,6 +251,7 @@ async def import_catalogue(
     return await _translate(
         importer.import_catalogue(catalogue, commit_sha=commit_sha, dry_run=dry_run),
         _import_failure,
+        "estate.import_catalogue",
     )
 
 
@@ -284,6 +292,7 @@ async def sync_registry(
     return await _translate(
         registry.sync_from_catalogue(estate_key, dry_run=dry_run),
         _sync_failure(estate_key),
+        "estate.sync_registry",
     )
 
 
@@ -322,6 +331,7 @@ async def list_repositories(
             offset=query.offset,
         ),
         _catalogue_failure,
+        "estate.list_repositories",
     )
 
 
@@ -363,7 +373,9 @@ async def set_ingestion(
         if enabled
         else registry.disable_ingestion(owner, name)
     )
-    return await _translate(toggle, _ingestion_failure(owner, name))
+    return await _translate(
+        toggle, _ingestion_failure(owner, name), "estate.set_ingestion"
+    )
 
 
 def _sync_error(estate_key: str, exc: RegistrySyncError) -> Exception:

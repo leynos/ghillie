@@ -973,11 +973,12 @@ outcome events and tracing as one platform decision. The events turned out not
 to need a platform: the repository's convention, established by
 `ghillie/github/observability.py`, is already to emit metrics as structured log
 events a log aggregator can count, so the endpoint events are delivered here.
-What remains deferred is a metrics exporter or client, a duration histogram for
-the import, sync, and toggle mutations, and tracing spans around the catalogue
-YAML parse and the persistence calls. Those still mean choosing a telemetry
-platform and a destination, which is the platform decision D27 records and issue
-[#219](https://github.com/leynos/ghillie/issues/219) tracks.
+The platform decision for #219 supersedes the D27 deferral. Ghillie uses the
+OpenTelemetry Python API, SDK and OTLP HTTP exporter. The process owns private
+providers and enables background export only with a configured collector. With
+export disabled, no-op instruments leave D21 and D31 logging in place. A sync
+records its outcome and latency once. Only completed runs contribute repository
+totals, with dry runs distinguished from writes.
 
 `ghillie/api/estate/observability.py` owns the outcome vocabulary and the
 emitter, and `EstateOutcomeMiddleware` in the same module records the event. It
@@ -1003,8 +1004,8 @@ The labels are bounded to `operation` (the `EstateManagement` method name),
 strings never become labels, because they are unbounded, so the event's
 cardinality cannot grow with the data. A 2xx logs at INFO, a 4xx at WARNING,
 and anything else at ERROR: an unexpected 3xx, which this API never issues,
-counts as a failure. Spans would exclude catalogue payloads and bearer tokens
-for the same reason.
+counts as a failure. Spans exclude catalogue payloads and bearer tokens for the
+same reason.
 
 The one-event-per-request rule belongs to the middleware, not to the log sink.
 femtologging hands each record to a bounded queue with an overflow policy, so a
@@ -1012,18 +1013,12 @@ full queue can drop a record and the log may hold fewer events than the server
 handled. The events are the stream to rate and trend; an exact request count
 needs a source that cannot drop.
 
-This subsection is the record the hosted **Observability** pre-merge check asks
-for. That check's first remediation option -- bounded-cardinality metric events
-for the five estate endpoints and the mutation outcomes, using only `operation`,
-`outcome`, and `status_class` -- is delivered by the events described above.
-Its second option, spans, remains the deferred platform work. The fourth, an
-explicit check-owner waiver, is the maintainer's to issue for that remainder if
-this record is not accepted as a discharge.
-
-**Affected modules:** `ghillie/api/estate/observability.py` and
-`ghillie/api/app.py`. The deferred work lands in
-`ghillie/estate/persistence.py` and `ghillie/estate/service.py` when #219
-settles the platform.
+The HTTP timer starts before authentication. Mutation timers measure the
+service operation, or decoding time for a rejected upload. Fixed-name spans
+cover YAML decoding, all six estate persistence operations and the catalogue
+and Silver phases of registry sync. Error spans carry an error status without
+exception events or descriptions, because driver exceptions may contain SQL.
+The SDK adapter in `ghillie/telemetry.py` owns export and measurement units.
 
 #### Catalogue-import request value
 
