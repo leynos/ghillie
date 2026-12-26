@@ -510,6 +510,27 @@ def test_ensure_repository_updates_documentation_paths(
     ], "documentation_paths should update to the new normalized order"
 
 
+def _shared_repository_catalogue(directory: Path, key: str) -> Path:
+    """Give each estate its own project pointing at the same repository."""
+    path = directory / f"estate-{key}.yaml"
+    path.write_text(
+        f"""version: 1
+projects:
+  - key: {key}
+    name: {key.title()}
+    components:
+      - key: {key}-api
+        name: {key.title()} API
+        repository:
+          owner: org
+          name: shared-repo
+          default_branch: main
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
 def test_prune_respects_other_estates(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
@@ -517,41 +538,8 @@ def test_prune_respects_other_estates(
     importer_a = CatalogueImporter(session_factory, estate_key="alpha")
     importer_b = CatalogueImporter(session_factory, estate_key="beta")
 
-    catalogue_a = tmp_path / "estate-a.yaml"
-    catalogue_a.write_text(
-        """
-version: 1
-projects:
-  - key: alpha
-    name: Alpha
-    components:
-      - key: alpha-api
-        name: Alpha API
-        repository:
-          owner: org
-          name: shared-repo
-          default_branch: main
-""",
-        encoding="utf-8",
-    )
-
-    catalogue_b = tmp_path / "estate-b.yaml"
-    catalogue_b.write_text(
-        """
-version: 1
-projects:
-  - key: beta
-    name: Beta
-    components:
-      - key: beta-api
-        name: Beta API
-        repository:
-          owner: org
-          name: shared-repo
-          default_branch: main
-""",
-        encoding="utf-8",
-    )
+    catalogue_a = _shared_repository_catalogue(tmp_path, "alpha")
+    catalogue_b = _shared_repository_catalogue(tmp_path, "beta")
 
     asyncio.run(importer_a.import_path(catalogue_a, commit_sha="a1"))
     asyncio.run(importer_b.import_path(catalogue_b, commit_sha="b1"))
