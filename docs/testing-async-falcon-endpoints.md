@@ -743,9 +743,7 @@ from src.app_with_service import app_svc  # Falcon ASGI app
 
 @pytest.fixture
 def client_svc(event_loop):  # event_loop fixture from pytest-asyncio
-    return AsyncClient(
-        transport=ASGITransport(app=app_svc), base_url="http://test"
-    )
+    return AsyncClient(transport=ASGITransport(app=app_svc), base_url="http://test")
 
 
 @pytest.mark.asyncio
@@ -902,9 +900,7 @@ from src.app_with_hooks import app_hooks
 
 @pytest.fixture(scope="module")
 def hooked_app_client(event_loop):  # event_loop from pytest-asyncio
-    return AsyncClient(
-        transport=ASGITransport(app=app_hooks), base_url="http://test"
-    )
+    return AsyncClient(transport=ASGITransport(app=app_hooks), base_url="http://test")
 
 
 @pytest.mark.asyncio

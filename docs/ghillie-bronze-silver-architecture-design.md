@@ -592,12 +592,12 @@ ______________________________________________________________________
 import falcon.asgi
 from .resources import ConcordatEventResource
 
+
 def create_app() -> falcon.asgi.App:
     app = falcon.asgi.App()
     app.add_route("/ingest/concordat", ConcordatEventResource())
     # more endpoints as needed
     return app
-
 ```
 
 A simple Concordat CloudEvents resource:
@@ -609,6 +609,7 @@ from datetime import datetime, timezone
 
 from ..services import persist_raw_event
 
+
 class CloudEvent(msgspec.Struct):
     id: str
     source: str
@@ -616,6 +617,7 @@ class CloudEvent(msgspec.Struct):
     subject: str | None = None
     time: datetime
     data: dict
+
 
 class ConcordatEventResource:
     async def on_post(self, req: falcon.Request, resp: falcon.Response) -> None:
@@ -638,7 +640,6 @@ class ConcordatEventResource:
         )
 
         resp.status = falcon.HTTP_202
-
 ```
 
 `persist_raw_event` handles dedupe and enqueues transform work.
@@ -658,16 +659,20 @@ from github import GitHubClient  # project client using httpx/GraphQL
 from .services import persist_raw_event
 from ..db.base import get_async_session
 
+
 @dramatiq.actor
 def ingest_github_repo(repo_external_id: str) -> None:
     asyncio.run(_ingest_github_repo_async(repo_external_id))
+
 
 async def _ingest_github_repo_async(repo_external_id: str) -> None:
     async with get_async_session() as session:
         client = GitHubClient()  # injected config, bearer token, etc.
         offsets = await load_offsets(session, repo_external_id)
 
-        async for commit in client.iter_commits(repo_external_id, since_cursor=offsets.last_commit_cursor):
+        async for commit in client.iter_commits(
+            repo_external_id, since_cursor=offsets.last_commit_cursor
+        ):
             await persist_raw_event(
                 source_system="github",
                 source_event_id=commit.node_id,
@@ -679,7 +684,6 @@ async def _ingest_github_repo_async(repo_external_id: str) -> None:
 
         # similar loops for PRs, issues, docs
         await update_offsets(session, repo_external_id, new_offsets)
-
 ```
 
 Schedule `ingest_github_repo` via cron, another orchestrator, or a simple
@@ -702,6 +706,7 @@ from ..db.base import get_async_session
 from .models import RawEvent
 from ..silver.workers import enqueue_transform_batch  # see later
 
+
 def _make_dedupe_key(
     source_system: str,
     event_type: str,
@@ -715,6 +720,7 @@ def _make_dedupe_key(
     # in extremis you can also add SHA1(json.dumps(payload, sort_keys=True))
     return hashlib.sha256(material).hexdigest()
 
+
 async def persist_raw_event(
     source_system: str,
     source_event_id: str | None,
@@ -724,19 +730,28 @@ async def persist_raw_event(
     payload: dict[str, Any],
 ) -> int:
     dedupe_key = _make_dedupe_key(
-        source_system, event_type, source_event_id, repo_external_id, occurred_at, payload
+        source_system,
+        event_type,
+        source_event_id,
+        repo_external_id,
+        occurred_at,
+        payload,
     )
 
     async with get_async_session() as session:
-        stmt = insert(RawEvent).values(
-            source_system=source_system,
-            source_event_id=source_event_id,
-            event_type=event_type,
-            repo_external_id=repo_external_id,
-            occurred_at=occurred_at,
-            dedupe_key=dedupe_key,
-            payload=payload,
-        ).returning(RawEvent.id)
+        stmt = (
+            insert(RawEvent)
+            .values(
+                source_system=source_system,
+                source_event_id=source_event_id,
+                event_type=event_type,
+                repo_external_id=repo_external_id,
+                occurred_at=occurred_at,
+                dedupe_key=dedupe_key,
+                payload=payload,
+            )
+            .returning(RawEvent.id)
+        )
 
         try:
             result = await session.execute(stmt)
@@ -757,7 +772,6 @@ async def persist_raw_event(
     # enqueue transform work
     enqueue_transform_batch.send([raw_event_id])
     return raw_event_id
-
 ```
 
 This function enforces idempotent Bronze ingestion and hides SQLAlchemy details
@@ -777,8 +791,10 @@ from sqlalchemy import ForeignKey, ARRAY, JSON
 from datetime import datetime
 from uuid import uuid4
 
+
 class Base(DeclarativeBase):
     pass
+
 
 class Repository(Base):
     __tablename__ = "repositories"
@@ -792,6 +808,7 @@ class Repository(Base):
     updated_at: Mapped[datetime]
 
     commits: Mapped[list["Commit"]] = relationship(back_populates="repo")
+
 
 class Commit(Base):
     __tablename__ = "commits"
@@ -808,8 +825,8 @@ class Commit(Base):
 
     repo: Mapped[Repository] = relationship(back_populates="commits")
 
-# Similar for PullRequest, Issue, DocumentationChange
 
+# Similar for PullRequest, Issue, DocumentationChange
 ```
 
 Use separate `Base` classes for Bronze and Silver if you want to keep them
@@ -840,15 +857,17 @@ Transformer = Callable[[AsyncSession, RawEvent], Awaitable[None]]
 
 _registry: dict[str, Transformer] = {}
 
+
 def register(event_type: str):
     def _inner(func: Transformer) -> Transformer:
         _registry[event_type] = func
         return func
+
     return _inner
+
 
 def get_transformer(event_type: str) -> Transformer | None:
     return _registry.get(event_type)
-
 ```
 
 #### 6.2.2 GitHub commit transformer (example)
@@ -864,6 +883,7 @@ from .base import register
 from ..models import Repository, Commit
 from ...bronze.models import RawEvent
 
+
 class GitHubCommitPayload(msgspec.Struct):
     sha: str
     message: str
@@ -874,6 +894,7 @@ class GitHubCommitPayload(msgspec.Struct):
     repo_owner: str
     repo_name: str
     # ... add any fields you care about
+
 
 @register("github.commit")
 async def transform_github_commit(session: AsyncSession, raw: RawEvent) -> None:
@@ -913,7 +934,6 @@ async def transform_github_commit(session: AsyncSession, raw: RawEvent) -> None:
     else:
         # Optionally update metadata fields if they can change
         pass
-
 ```
 
 Use similar transformers for:
@@ -940,10 +960,12 @@ from ..db.base import get_async_session
 from ..bronze.models import RawEvent
 from .transformers.base import get_transformer
 
+
 @dramatiq.actor
 def enqueue_transform_batch(raw_event_ids: list[int]) -> None:
     # Fire-and-forget actor that kicks off async work
     asyncio.run(_transform_events(raw_event_ids))
+
 
 async def _transform_events(raw_event_ids: Sequence[int]) -> None:
     async with get_async_session() as session:  # type: AsyncSession
@@ -966,7 +988,6 @@ async def _transform_events(raw_event_ids: Sequence[int]) -> None:
                 raw.transform_error = str(e)
 
         await session.commit()
-
 ```
 
 For large backfills, you probably want a **pull-based transform** as well:
@@ -1007,7 +1028,6 @@ class GitHubPullRequestEvent(msgspec.Struct):
     repo_owner: str
     repo_name: str
     author_login: str | None = None
-
 ```
 
 In Bronze, you do:
@@ -1070,14 +1090,15 @@ async def test_transform_github_commit_creates_repo_and_commit(async_session):
     await transform_github_commit(async_session, raw)
 
     repo = await async_session.scalar(
-        select(Repository).where(Repository.github_owner == "org", Repository.github_name == "repo")
+        select(Repository).where(
+            Repository.github_owner == "org", Repository.github_name == "repo"
+        )
     )
     assert repo is not None
 
     commit = await async_session.get(Commit, "abc123")
     assert commit is not None
     assert commit.repo_id == repo.id
-
 ```
 
 Here `async_session` is a fixture that creates an ephemeral Postgres schema (or
@@ -1100,6 +1121,7 @@ import msgspec
 
 from ghillie.bronze.api.app import create_app
 from ghillie.bronze.models import RawEvent
+
 
 @pytest.mark.asyncio
 async def test_concordat_ingestion_creates_raw_event(async_session, db_engine):
@@ -1124,7 +1146,6 @@ async def test_concordat_ingestion_creates_raw_event(async_session, db_engine):
     rows = result.scalars().all()
     assert len(rows) == 1
     assert rows[0].source_system == "concordat"
-
 ```
 
 ### 8.3 Scenario / BDD tests (pytest-bdd)
@@ -1155,23 +1176,29 @@ from pytest_bdd import given, when, then, scenarios
 
 scenarios("github_commit_ingestion.feature")
 
-@given('the Bronze layer is empty')
+
+@given("the Bronze layer is empty")
 async def empty_bronze(async_session):
     await async_session.execute(text("TRUNCATE raw_events CASCADE"))
+
 
 @when('the GitHub poller ingests commits for "org/repo"')
 def run_poller(mocker):
     # mock GitHubClient.iter_commits to yield a known commit struct
     ...
 
-@when('the Silver transformer processes pending events')
+
+@when("the Silver transformer processes pending events")
 def process_pending_events():
     process_pending_events_actor.send()  # Dramatiq actor running _transform_events batch
+
 
 @then('the Silver layer contains a commit "abc123" for "org/repo"')
 async def assert_commit(async_session):
     result = await async_session.execute(
-        select(Commit).join(Repository).where(
+        select(Commit)
+        .join(Repository)
+        .where(
             Commit.sha == "abc123",
             Repository.github_owner == "org",
             Repository.github_name == "repo",
@@ -1179,7 +1206,6 @@ async def assert_commit(async_session):
     )
     commit = result.scalar_one()
     assert commit is not None
-
 ```
 
 The BDD layer is where you exercise the **whole data path** end-to-end, and

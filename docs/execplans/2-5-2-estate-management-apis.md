@@ -2753,22 +2753,28 @@ class IngestionTransition(enum.StrEnum):
     DISABLE_REMOVED = "disable_removed"
     CONFLICT = "conflict"
 
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class SilverIngestionState:
     is_linked: bool
     is_owned_by_estate: bool  # estate_id equals this estate, or is NULL
     ingestion_enabled: bool
 
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class IngestionDecision:
     ingestion_enabled: bool
     transition: IngestionTransition
 
+
 def decide_for_catalogue_repository(
     current: SilverIngestionState | None, *, catalogue_active: bool
 ) -> IngestionDecision: ...
 
-def decide_for_removed_repository(current: SilverIngestionState) -> IngestionDecision: ...
+
+def decide_for_removed_repository(
+    current: SilverIngestionState,
+) -> IngestionDecision: ...
 ```
 
 In `ghillie/registry/sync.py`: load Silver rows for this estate, unowned rows,
@@ -3408,22 +3414,35 @@ class EstateManagement(typ.Protocol):
     async def import_catalogue(
         self, estate_key: str, request: CatalogueImportRequest
     ) -> CatalogueImportSummary: ...
-    async def sync_registry(self, estate_key: str, *, dry_run: bool) -> RegistrySyncSummary: ...
-    async def list_repositories(self, estate_key: str, query: RepositoryQuery) -> RepositoryPage: ...
-    async def set_ingestion(self, owner: str, name: str, *, enabled: bool) -> IngestionToggleOutcome: ...
+    async def sync_registry(
+        self, estate_key: str, *, dry_run: bool
+    ) -> RegistrySyncSummary: ...
+    async def list_repositories(
+        self, estate_key: str, query: RepositoryQuery
+    ) -> RepositoryPage: ...
+    async def set_ingestion(
+        self, owner: str, name: str, *, enabled: bool
+    ) -> IngestionToggleOutcome: ...
+
 
 # ghillie/catalogue/loader.py
 def parse_catalogue_text(text: str) -> Catalogue: ...
 
+
 # ghillie/storage_bootstrap.py
 async def init_all_storage(engine: AsyncEngine) -> None: ...
+
 
 # ghillie/cli/control_plane.py
 import http  # under `if TYPE_CHECKING:`
 
+
 class ControlPlaneClient:
     def request_json(
-        self, method: http.HTTPMethod, path_segments: cabc.Sequence[str], *,
+        self,
+        method: http.HTTPMethod,
+        path_segments: cabc.Sequence[str],
+        *,
         params: cabc.Mapping[str, str] | None = None,
         body: cabc.Mapping[str, object] | None = None,
     ) -> dict[str, object]: ...
