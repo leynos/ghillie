@@ -6,7 +6,7 @@ and registry. Storage failures are classified at the persistence boundary in
 :mod:`ghillie.estate.persistence`, catalogue validation in
 :mod:`ghillie.estate.translation`, and the D21 records come from
 :mod:`ghillie.estate.observability` through the injected
-:class:`~ghillie.estate.collaborators.EstateCollaborators`. The service itself
+:class:`~ghillie.estate.observability.MutationRecorder`. The service itself
 therefore contains only validation, locking, orchestration, and the decision of
 which outcome applies.
 """
@@ -20,12 +20,7 @@ import weakref
 
 from ghillie.catalogue.validation import CatalogueValidationError
 from ghillie.common.estate import MAX_PAGE_OFFSET
-from ghillie.estate import persistence, translation
-from ghillie.estate.collaborators import (
-    CatalogueParser,
-    EstateCollaborators,
-    ImporterFactory,
-)
+from ghillie.estate import translation
 from ghillie.estate.errors import (
     EstateNotFoundError,
     InvalidPaginationError,
@@ -54,13 +49,10 @@ from ghillie.estate.observability import (
 )
 
 if typ.TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-    from ghillie.catalogue.models import Catalogue
-    from ghillie.catalogue.queries import EstateRow
-    from ghillie.catalogue.reconciliation import CatalogueImportResult
+    from ghillie.catalogue.import_result import CatalogueImportResult
+    from ghillie.estate.collaborators import EstateCatalogue, EstateRegistry
+    from ghillie.estate.models import EstateRow
     from ghillie.registry.models import SyncResult
-    from ghillie.registry.service import RepositoryRegistryService
 
 
 class EstateManagementService:
@@ -68,14 +60,12 @@ class EstateManagementService:
 
     Parameters
     ----------
-    session_factory:
-        Factory for async catalogue sessions.
+    catalogue:
+        Catalogue read and import port.
     registry:
-        Registry collaborator that projects catalogue repositories into Silver.
-    collaborators:
-        Importer factory, catalogue parser, and D21 recorder. ``None`` builds
-        the production defaults; a test substitutes one value so it can parse
-        without a database, supply an importer double, or pin the clock.
+        Registry projection and toggle port.
+    recorder:
+        Optional recorder for D21 outcomes.
 
     Notes
     -----
@@ -89,20 +79,15 @@ class EstateManagementService:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        catalogue: EstateCatalogue,
         *,
-        registry: RepositoryRegistryService,
-        collaborators: EstateCollaborators | None = None,
+        registry: EstateRegistry,
+        recorder: MutationRecorder | None = None,
     ) -> None:
-        """Store the session factory, registry, and collaborators."""
-        self._session_factory = session_factory
+        """Store the driven ports and mutation recorder."""
+        self._catalogue = catalogue
         self._registry = registry
-        resolved = collaborators if collaborators is not None else EstateCollaborators()
-        # Store each seam beside the service's own state rather than keeping
-        # the bundle: every call site then names the collaborator it uses.
-        self._importer_factory: ImporterFactory = resolved.importer_factory
-        self._parse_text: CatalogueParser = resolved.parse_catalogue
-        self._recorder: MutationRecorder = resolved.recorder
+        self._recorder = recorder if recorder is not None else MutationRecorder()
         # A weak map keeps per-estate serialization without retaining a lock
         # for every key a client has ever mentioned. A coroutine inside
         # ``async with`` holds the only strong reference, so an idle lock is
@@ -133,8 +118,7 @@ class EstateManagementService:
 
         """
         _validate_page(page.limit, page.offset)
-        rows = await persistence.list_estates(
-            self._session_factory,
+        rows = await self._catalogue.list_estates(
             limit=page.limit + 1,
             offset=page.offset,
         )
@@ -190,9 +174,8 @@ class EstateManagementService:
         )
         try:
             validate_estate_key_reference(estate_key)
-            catalogue = await self._parse_catalogue(request.catalogue_yaml)
             async with self._lock_for(estate_key):
-                result = await self._run_import(estate_key, catalogue, request)
+                result = await self._run_import(estate_key, request)
         except asyncio.CancelledError as exc:
             # D21: cancellation derives from ``BaseException``, so the clause
             # below cannot see it. It is still a terminal outcome, and it must
@@ -227,7 +210,6 @@ class EstateManagementService:
     async def _run_import(
         self,
         estate_key: str,
-        catalogue: Catalogue,
         request: CatalogueImportRequest,
     ) -> CatalogueImportResult:
         """Run the importer under the estate lock, translating its failures."""
@@ -242,17 +224,9 @@ class EstateManagementService:
             if request.estate_name is not None
             else (stored.name if stored is not None else None)
         )
-        importer = self._importer_factory(
-            self._session_factory,
-            estate_key=estate_key,
-            estate_name=resolved_name,
-        )
         try:
-            result = await persistence.import_catalogue(
-                importer,
-                catalogue,
-                commit_sha=request.commit_sha,
-                dry_run=request.dry_run,
+            result = await self._catalogue.apply_import(
+                estate_key, request, estate_name=resolved_name
             )
         except CatalogueValidationError as exc:
             raise translation.catalogue_rejected(exc) from exc
@@ -327,9 +301,7 @@ class EstateManagementService:
     async def _run_sync(self, estate_key: str, *, dry_run: bool) -> SyncResult:
         """Run the registry projection under the estate lock."""
         await self._require_estate(estate_key)
-        return await persistence.sync_registry(
-            self._registry, estate_key, dry_run=dry_run
-        )
+        return await self._registry.sync_registry(estate_key, dry_run=dry_run)
 
     async def list_repositories(
         self, estate_key: str, query: RepositoryQuery
@@ -369,9 +341,7 @@ class EstateManagementService:
         # are deployed separately. Read one row past the page so the caller can
         # tell whether a further page exists.
         over_fetch = dataclasses.replace(query, limit=query.limit + 1)
-        repositories = await persistence.list_repositories(
-            self._registry, estate.id, over_fetch
-        )
+        repositories = await self._registry.list_repositories(estate.id, over_fetch)
 
         has_more = len(repositories) > query.limit
         items = tuple(repositories[: query.limit])
@@ -413,9 +383,7 @@ class EstateManagementService:
         """
         toggle = self._recorder.begin_toggle(owner=owner, name=name, enabled=enabled)
         try:
-            changed = await persistence.set_ingestion(
-                self._registry, owner, name, enabled=enabled
-            )
+            changed = await self._registry.set_ingestion(owner, name, enabled=enabled)
         except asyncio.CancelledError as exc:
             # D21: cancellation is a terminal outcome the ``except Exception``
             # clause below would miss, and it must keep propagating.
@@ -450,17 +418,9 @@ class EstateManagementService:
             changed=changed,
         )
 
-    async def _parse_catalogue(self, catalogue_yaml: str) -> Catalogue:
-        """Parse untrusted YAML off the event loop, translating its failures."""
-        try:
-            catalogue = await asyncio.to_thread(self._parse_text, catalogue_yaml)
-        except CatalogueValidationError as exc:
-            raise translation.catalogue_rejected(exc) from exc
-        return catalogue
-
     async def _get_estate_row(self, estate_key: str) -> EstateRow | None:
         """Read one estate; the persistence adapter translates storage failures."""
-        return await persistence.get_estate_by_key(self._session_factory, estate_key)
+        return await self._catalogue.get_estate_by_key(estate_key)
 
     async def _require_estate(self, estate_key: str) -> EstateRow:
         """Return an estate row or raise :class:`EstateNotFoundError`."""

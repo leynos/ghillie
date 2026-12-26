@@ -306,6 +306,8 @@ name = "domain_ports"
 prefixes = [
     "ghillie.common",
     "ghillie.catalogue.models",
+    "ghillie.catalogue.import_result",
+    "ghillie.estate.collaborators",
     "ghillie.estate.errors",
     "ghillie.estate.models",
     "ghillie.estate.ports",
@@ -329,6 +331,7 @@ prefixes = [
     "ghillie.catalogue.queries",
     "ghillie.catalogue.storage",
     "ghillie.estate.persistence",
+    "ghillie.estate.adapters",
     "ghillie.github.client",
     "ghillie.gold.storage",
     "ghillie.reporting.filesystem_sink",

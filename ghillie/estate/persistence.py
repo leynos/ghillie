@@ -1,7 +1,7 @@
 """Persistence boundary for the estate-management service.
 
-This is the only estate module that knows SQLAlchemy or the shape of a registry
-failure. The service calls these functions instead of the catalogue query module
+This module translates SQLAlchemy errors and the shape of a registry
+failure. The adapters call these functions instead of the catalogue query module
 and the registry service directly, so every storage failure is classified here,
 once, and leaves as an error :mod:`ghillie.estate.ports` already documents.
 Hecate classifies the module as ``outbound_adapter``: the application service
@@ -44,11 +44,10 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from ghillie.catalogue.import_result import CatalogueImportResult
     from ghillie.catalogue.import_service import CatalogueImporter
     from ghillie.catalogue.models import Catalogue
-    from ghillie.catalogue.queries import EstateRow
-    from ghillie.catalogue.reconciliation import CatalogueImportResult
-    from ghillie.estate.models import RepositoryQuery
+    from ghillie.estate.models import EstateRow, RepositoryQuery
     from ghillie.registry.models import RepositoryInfo, SyncResult
     from ghillie.registry.service import RepositoryRegistryService
 

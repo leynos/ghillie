@@ -20,11 +20,13 @@ from sqlalchemy.exc import (
     SQLAlchemyError,
 )
 
+from ghillie.api.estate.decode import decode_import
+from ghillie.api.estate.schemas import ImportCatalogueRequest
 from ghillie.catalogue.importer import CatalogueImporter, CatalogueImportResult
 from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.catalogue.storage import Estate, ProjectRecord
 from ghillie.catalogue.validation import CatalogueValidationError
-from ghillie.estate.collaborators import EstateCollaborators
+from ghillie.estate.adapters import CatalogueAdapter, RegistryAdapter
 from ghillie.estate.errors import (
     CatalogueRejectedError,
     EstateConflictError,
@@ -579,11 +581,8 @@ class _TickingClock:
 
 
 @pytest.mark.asyncio
-async def test_a_substituted_catalogue_parser_is_used(
-    session_factory: async_sessionmaker[AsyncSession],
-    registry: RepositoryRegistryService,
-) -> None:
-    """The parser is a constructor seam rather than a module global."""
+async def test_a_substituted_catalogue_parser_is_used() -> None:
+    """Decode the upload with the adapter parser."""
     parsed: list[str] = []
 
     def _parse(document: str) -> Catalogue:
@@ -591,13 +590,12 @@ async def test_a_substituted_catalogue_parser_is_used(
         parsed.append(document)
         return parse_catalogue_text(document)
 
-    service = EstateManagementService(
-        session_factory,
-        registry=registry,
-        collaborators=EstateCollaborators(parse_catalogue=_parse),
+    await decode_import(
+        "demo",
+        ImportCatalogueRequest(catalogue_yaml=catalogue_document(), commit_sha="c1"),
+        dry_run=False,
+        parser=_parse,
     )
-
-    await import_catalogue(service)
 
     assert parsed == [catalogue_document()], (
         "the injected parser should receive the request's document"
@@ -625,9 +623,8 @@ async def test_a_substituted_importer_factory_builds_the_importer(
         )
 
     service = EstateManagementService(
-        session_factory,
-        registry=registry,
-        collaborators=EstateCollaborators(importer_factory=_build),
+        CatalogueAdapter(session_factory, importer_factory=_build),
+        registry=RegistryAdapter(registry),
     )
 
     summary = await import_catalogue(service, estate_name="Injected")
@@ -644,9 +641,9 @@ async def test_the_service_times_records_with_the_injected_clock(
     """A substituted clock pins the duration on the service's record."""
     clock = _TickingClock(step=0.25)
     service = EstateManagementService(
-        session_factory,
-        registry=registry,
-        collaborators=EstateCollaborators(recorder=MutationRecorder(clock=clock)),
+        CatalogueAdapter(session_factory),
+        registry=RegistryAdapter(registry),
+        recorder=MutationRecorder(clock=clock),
     )
 
     with capture_femto_logs("ghillie.estate.observability") as logs:

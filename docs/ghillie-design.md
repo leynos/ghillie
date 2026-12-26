@@ -722,7 +722,7 @@ ghillie/
     persistence.py      # Only estate module importing sqlalchemy.exc
     translation.py      # Pure catalogue-validation translation
     observability.py    # MutationRecorder and the D21 record format
-    collaborators.py    # Injected importer factory, parser, and recorder
+    collaborators.py    # Driven catalogue and registry ports
   catalogue/
     queries.py          # Estate read queries over the catalogue tables
   storage_bootstrap.py  # init_all_storage(engine) opt-in schema creation
@@ -751,9 +751,8 @@ The following components are implemented:
   instances, worker processes, or replicas share no lock and can run operations
   for the same estate concurrently (D17). Each mutation emits one D21 record
   through `MutationRecorder` in `ghillie/estate/observability.py`. The
-  collaborators are concrete types rather than additional ports; a
-  decomposition into a read port and a registry port is proposed in
-  [issue #233](https://github.com/leynos/ghillie/issues/233).
+  composition root injects `CatalogueAdapter` and `RegistryAdapter` from
+  `adapters.py` through the `EstateCatalogue` and `EstateRegistry` protocols.
 - **On-demand report generation**
   (`POST /reports/repositories/{owner}/{name}`): Triggers report generation for
   a specific repository, using the same pipeline as scheduled reports. Returns
@@ -849,15 +848,15 @@ links back to this section.
 #### Driving port
 
 `ghillie.estate.ports.EstateManagement` is a `typing.Protocol` implemented by
-`ghillie.estate.service.EstateManagementService`, which composes a
-`CatalogueImporter`, a `RepositoryRegistryService`, and the read queries in
-`ghillie.catalogue.queries`. The alternative considered was to put the methods
-directly on `RepositoryRegistryService`, with concrete services in the
-resources: it would save about six files, but it couples the HTTP layer to
-catalogue and registry exceptions and leaves no single place for estate-key
-resolution, translation, locking, and logging. The port is kept because the
-task requires domain logic to be separated from adapters, and the service stays
-a thin coordinator.
+`ghillie.estate.service.EstateManagementService`, which coordinates the
+catalogue and registry through driven ports. Their adapters own importer
+construction, catalogue queries and registry calls. The alternative considered
+was to put the methods directly on `RepositoryRegistryService`, with concrete
+services in the resources: it would save about six files, but it couples the
+HTTP layer to catalogue and registry exceptions and leaves no single place for
+estate-key resolution, translation, locking, and logging. The port is kept
+because the task requires domain logic to be separated from adapters, and the
+service stays a thin coordinator.
 
 The adapters import only `ghillie.estate.ports`, `ghillie.estate.models`, and
 `ghillie.estate.errors`; the service, catalogue, and registry packages stay
@@ -955,12 +954,12 @@ re-raises, because `CancelledError` derives from `BaseException` and the
 record at all. Rendering and timing live in `MutationRecorder` in
 `ghillie/estate/observability.py`, which owns the record format, the outcome
 vocabulary (`succeeded`, `skipped`, `failed`, and `cancelled`), and the clock;
-the service decides only which outcome applies. The recorder is injected through
-`EstateCollaborators` beside the importer factory and the catalogue parser, so
-a test can replace one seam, including with a fixed clock that pins
-`duration_ms`, without the others. Keeping this out of
-`EstateManagementService` also keeps that class about orchestration, which the
-hosted Unit Architecture check asks for.
+the service decides only which outcome applies. Tests can inject a recorder
+with a fixed clock directly into the service. The HTTP adapter records failed
+or cancelled decoding attempts before dispatch. Once decoding succeeds, only
+the service records the mutation. Keeping this out of `EstateManagementService`
+also keeps that class about orchestration, which the hosted Unit Architecture
+check asks for.
 
 **Affected modules:** `ghillie/estate/observability.py`,
 `ghillie/estate/collaborators.py`, and `ghillie/estate/service.py`.
@@ -1035,10 +1034,10 @@ resource into the service, so grouping them removes a data clump and keeps the
 driven port inside the repository's parameter limits without a suppression. The
 frozen, slotted dataclass lives in `ghillie.estate.models`, so the port stays
 free of transport types. The API layer constructs it from the decoded body and
-the `dry_run` query flag. The service then parses `catalogue_yaml` into a
-`Catalogue`, resolves the estate name, and passes the parsed catalogue,
-`commit_sha`, and `dry_run` separately to the persistence boundary and the
-importer; the request object itself stops at the service.
+the `dry_run` query flag. The HTTP adapter parses `catalogue_yaml` off the
+event loop before dispatch. The request carries the decoded `Catalogue` through
+the port. The service resolves the estate name under the estate lock and the
+catalogue adapter builds the importer.
 
 **Affected modules:** `ghillie/estate/models.py`, `ghillie/estate/ports.py`,
 `ghillie/estate/service.py`, and `ghillie/api/estate/resources.py`.
@@ -1065,7 +1064,7 @@ toggle ingestion without writing Python.
 
 **Architecture.** `ghillie.estate.ports.EstateManagement` is the driving port
 (D9). `ghillie.estate.service.EstateManagementService` implements it on top of
-`CatalogueImporter` and `RepositoryRegistryService`. The HTTP resources in
+`EstateCatalogue` and `EstateRegistry`. The HTTP resources in
 `ghillie/api/estate/resources.py` are the server adapter and call the port. The
 CLI in `ghillie/cli/commands/estate.py` is a separate client adapter: it calls
 the HTTP API and never the Python port, so the thin-client boundary stays

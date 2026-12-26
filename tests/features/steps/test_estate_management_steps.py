@@ -28,6 +28,7 @@ from sqlalchemy.pool import StaticPool
 from ghillie.api.app import AppDependencies, create_app
 from ghillie.cli import main
 from ghillie.cli.control_plane import ControlPlaneClient
+from ghillie.estate.adapters import CatalogueAdapter, RegistryAdapter
 from ghillie.estate.service import EstateManagementService
 from ghillie.registry.service import RepositoryRegistryService
 from ghillie.storage_bootstrap import init_all_storage
@@ -219,7 +220,9 @@ def estate_state(
         runner.run(init_all_storage(engine))
         session_factory = async_sessionmaker(engine, expire_on_commit=False)
         registry = RepositoryRegistryService(session_factory, session_factory)
-        service = EstateManagementService(session_factory, registry=registry)
+        service = EstateManagementService(
+            CatalogueAdapter(session_factory), registry=RegistryAdapter(registry)
+        )
         app = create_app(AppDependencies(estate_service=service))
         async_client = httpx.AsyncClient(
             # Falcon types the scope as a MutableMapping; the ASGI transport
