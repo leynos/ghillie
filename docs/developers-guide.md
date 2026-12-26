@@ -1235,10 +1235,14 @@ serializes transactions, so tests that require overlapping writers run only
 against an explicitly selected external Postgres instance.
 
 To require PGlite and fail on any startup or reconnect error, run the same
-check as CI with Node.js and npm installed.
+checks as CI with Node.js and npm installed. The first command injects a
+1.5-second delay into server startup before a one-second test. The second
+checks schema isolation on a shared server.
 
 ```bash
-GHILLIE_TEST_DB=pglite uv run pytest -q tests/unit/test_conftest_external_postgres.py -k worker_reuses_server
+export GHILLIE_TEST_DB=pglite
+uv run python -m pytest -q -p tests.slow_worker tests/unit/test_conftest_external_postgres.py -k slow_worker_start
+uv run pytest -q tests/unit/test_conftest_external_postgres.py -k worker_reuses_server
 ```
 
 Force SQLite for faster local iteration:
