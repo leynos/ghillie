@@ -329,16 +329,12 @@ async def reconcile_edges(
     desired_edges = _build_desired_edges(component_index, catalogue)
 
     for key, edge in desired_edges.items():
-        source_id, target_id, relationship = key
-        if key in existing_edges:
-            record = existing_edges[key]
-            changed = False
-            changed |= set_if_changed(record, "kind", edge.kind)
-            changed |= set_if_changed(record, "rationale", edge.rationale)
-            if changed:
-                result.edges_updated += 1
+        record = existing_edges.pop(key, None)
+        if record is not None:
+            fields = {"kind": edge.kind, "rationale": edge.rationale}
+            result.edges_updated += int(apply_changes(record, fields))
             continue
-
+        source_id, target_id, relationship = key
         session.add(
             ComponentEdgeRecord(
                 from_component_id=source_id,
@@ -350,7 +346,6 @@ async def reconcile_edges(
         )
         result.edges_created += 1
 
-    for key, record in list(existing_edges.items()):
-        if key not in desired_edges:
-            await session.delete(record)
-            result.edges_deleted += 1
+    for obsolete in existing_edges.values():
+        await session.delete(obsolete)
+        result.edges_deleted += 1
