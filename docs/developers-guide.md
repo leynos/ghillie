@@ -1381,5 +1381,8 @@ environment available, run the following from the Ghillie root.
 
 The test starts a loopback listener with synthetic data. It checks page-two
 cursor replay, the update watermark, pull request metadata, commit ancestry,
-and documentation path boundaries. It skips when `GHILLIE_SIMULACAT_CORE` is
-unset. A configured runner that cannot start fails the test.
+and documentation path boundaries. A second scenario imports two catalogue
+revisions, syncs the registry, verifies that a second poll adds no Bronze rows
+and confirms that another sync preserves a manual opt-out. Both scenarios skip
+when `GHILLIE_SIMULACAT_CORE` is unset. A configured runner that cannot start
+fails the test.
