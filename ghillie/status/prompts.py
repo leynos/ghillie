@@ -176,8 +176,10 @@ def build_user_prompt(evidence: RepositoryEvidenceBundle) -> str:
     sections: list[TemplateLike] = [
         t"# Repository Status Report: {evidence.repository.slug}",
         "",
-        t"Reporting window: {evidence.window_start.isoformat()} to "
-        t"{evidence.window_end.isoformat()}",
+        (
+            t"Reporting window: {evidence.window_start.isoformat()} to "
+            t"{evidence.window_end.isoformat()}"
+        ),
     ]
 
     # Add optional sections

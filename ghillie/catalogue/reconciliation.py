@@ -99,6 +99,7 @@ async def reconcile_projects(
 async def reconcile_components(  # noqa: PLR0913
     session: AsyncSession,
     project_index: dict[str, ProjectRecord],
+    *,
     estate_id: str,
     catalogue: Catalogue,
     result: CatalogueImportResult,
@@ -181,9 +182,9 @@ async def reconcile_components(  # noqa: PLR0913
         session,
         repo_index,
         component_index,
-        estate_id,
-        existing_repo_ids,
-        result,
+        estate_id=estate_id,
+        existing_repo_ids=existing_repo_ids,
+        result=result,
     )
 
     return component_index
@@ -228,6 +229,7 @@ async def _prune_unreferenced_repositories(  # noqa: PLR0913
     session: AsyncSession,
     repo_index: dict[str, RepositoryRecord],
     component_index: dict[str, ComponentRecord],
+    *,
     estate_id: str,
     existing_repo_ids: set[str],
     result: CatalogueImportResult,

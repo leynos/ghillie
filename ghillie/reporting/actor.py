@@ -160,7 +160,7 @@ async def _generate_report_async(
 
 
 def _process_gathered_results(
-    gathered: list[Report | None | BaseException],
+    gathered: list[Report | BaseException | None],
 ) -> list[Report | None]:
     """Process results from asyncio.gather, handling exceptions appropriately.
 

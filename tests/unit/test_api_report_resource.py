@@ -71,7 +71,7 @@ def report_client() -> falcon.testing.TestClient:
 def _build_client(
     *,
     resolve_repo_id: str | None = "repo-abc",
-    run_result: mock.MagicMock | None | object = _DEFAULT_REPORT_SENTINEL,
+    run_result: mock.MagicMock | object | None = _DEFAULT_REPORT_SENTINEL,
     run_side_effect: BaseException | None = None,
 ) -> falcon.testing.TestClient:
     """Build a test client with a mocked ReportResource."""

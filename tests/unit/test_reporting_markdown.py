@@ -41,7 +41,7 @@ _DEFAULT_MACHINE_SUMMARY: dict[str, typ.Any] = {
 
 def _build_report(
     *,
-    machine_summary: dict[str, typ.Any] | None | object = _SENTINEL,
+    machine_summary: dict[str, typ.Any] | object | None = _SENTINEL,
     metadata: ReportTestMetadata | None = None,
 ) -> Report:
     """Create a Report instance for testing the Markdown renderer.
