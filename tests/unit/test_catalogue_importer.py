@@ -5,8 +5,9 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from ghillie.catalogue import (
     CatalogueImporter,
@@ -613,3 +614,26 @@ def test_importer_keeps_the_estate_description_on_rename(
     assert estate.description == "Maintained outside the catalogue", (
         "rename should keep the description"
     )
+
+
+@pytest.mark.asyncio
+async def test_repeat_import_does_not_load_project_components(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Component reconciliation owns the load even on a fresh revision."""
+    importer = CatalogueImporter(session_factory, estate_key="demo")
+    path = Path("examples/wildside-catalogue.yaml")
+    await importer.import_path(path, commit_sha="first")
+    loads: list[str] = []
+
+    def record_load(state: ORMExecuteState) -> None:
+        """Observe relationship paths without depending on SQL spelling."""
+        if state.is_relationship_load:
+            loads.append(str(state.loader_strategy_path))
+
+    event.listen(Session, "do_orm_execute", record_load)
+    try:
+        await importer.import_path(path, commit_sha="second")
+    finally:
+        event.remove(Session, "do_orm_execute", record_load)
+    assert not any("ProjectRecord.components" in path_name for path_name in loads)

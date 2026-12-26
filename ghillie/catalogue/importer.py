@@ -326,13 +326,7 @@ class CatalogueImporter:
             project.key: project
             for project in (
                 await session.scalars(
-                    select(ProjectRecord)
-                    .where(ProjectRecord.estate_id == estate.id)
-                    .options(
-                        selectinload(ProjectRecord.components).selectinload(
-                            ComponentRecord.repository
-                        )
-                    )
+                    select(ProjectRecord).where(ProjectRecord.estate_id == estate.id)
                 )
             ).all()
         }
