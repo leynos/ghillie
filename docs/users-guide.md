@@ -1313,11 +1313,8 @@ Granian, with health endpoints for Kubernetes probes.
 
 ### Building the image
 
-Build the image locally using the provided Makefile target:
-
-```bash
-make docker-build
-```
+Build and run with rootless Podman so both commands use the same local image
+store. The Docker-only Make targets use a different store.
 
 The build installs Ghillie and its locked runtime dependencies in a virtual
 environment while Git is available. The final Python 3.14 slim image runs as a

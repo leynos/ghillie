@@ -58,18 +58,35 @@ def _check_rust_image(inputs: list[list[str]]) -> None:
 def _check_native_tools(inputs: list[list[str]]) -> None:
     """Check that the pinned source build has the native tools it needs."""
     _check_rust_image(inputs)
-    for tool in ("cargo", "rustup"):
-        directory = f"/usr/local/{tool}"
-        assert ["COPY", "--from=rust-tools", directory, directory] in inputs, (
-            f"Missing builder {tool}"
-        )
-    commands = [step[1:] for step in inputs if step[0] == "RUN"]
-    assert commands[-1][:5] == ["git", "--version", "&&", "cargo", "--version"], (
-        "Probe Git and Cargo before installing"
-    )
-    packages = dict(word.split("=", 1) for word in commands[0] if "=" in word)
+    stages = [i for i, step in enumerate(inputs) if step[0] == "FROM"]
+    assert len(stages) == 3, "Inherit Git from build-tools"
+    tools = inputs[: stages[1]]
+    assert tools[0][2:] == ["AS", "build-tools"], "Name the Git stage"
+    build = inputs[stages[2] :]
+    assert build[0] == ["FROM", "build-tools", "AS", "build"], "Inherit Git"
+    (install,) = [step for step in tools if step[0] == "RUN"]
+    assert install[-4:] == ["pip", "install", "--no-cache-dir", "uv==0.13.2"], "Pin uv"
+    packages = dict(word.split("=", 1) for word in install if "=" in word)
     for package in ("git", "build-essential", "perl"):
         assert packages.get(package), f"Missing pinned build package {package}"
+    _check_install_environment(build)
+
+
+def _check_install_environment(build: list[list[str]]) -> None:
+    """Check compiler selection and immediate pre-install probes."""
+    for tool in ("cargo", "rustup"):
+        directory = f"/usr/local/{tool}"
+        assert ["COPY", "--from=rust-tools", directory, directory] in build, (
+            f"Missing builder {tool}"
+        )
+    (env,) = [step for step in build if step[0] == "ENV"]
+    assert "RUSTUP_TOOLCHAIN=1.93.1" in env, "Select pinned Rust"
+    probe = build[-1]
+    assert probe[:6] == ["RUN", "git", "--version", "&&", "cargo", "--version"], (
+        "Probe Git and Cargo before installing"
+    )
+    assert probe[6:10] == ["&&", "test", "-x", "$(rustup which rustc)"], "Probe rustc"
+    assert probe[10:] == ["&&", "perl", "-MFindBin", "-e", "1"], "Probe Perl"
 
 
 def _check_runtime(runtime: list[list[str]]) -> None:
@@ -104,6 +121,11 @@ def test_runtime_image_recipe() -> None:
     ("before", "after", "diagnostic"),
     [
         ("python:3.14-slim@", "python:3.14-slim-", "Pin the Python image"),
+        ("FROM build-tools AS build", "FROM python:3.14 AS build", "Inherit Git"),
+        ("RUSTUP_TOOLCHAIN=1.93.1", "", "Select pinned Rust"),
+        ("uv==0.13.2", "uv", "Pin uv"),
+        ('test -x "$(rustup which rustc)" && ', "", "Probe rustc"),
+        (" && perl -MFindBin -e 1", "", "Probe Perl"),
         ("RUN uv sync", "RUN uv sync\nRUN uv sync", "Install dependencies once"),
         ("--locked", "", "locked production"),
         ('ENV PATH="/app/.venv/bin:$PATH"', "", "Prioritize the installed environment"),

@@ -96,6 +96,7 @@ the configuration rather than changing generated entries by hand.
 
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/) for dependency management
+- Rootless Podman (for the runtime image build and operator test)
 - Docker (for k3d local previews)
 - Helm 3.x (for chart development and testing)
 - Node.js (optional, for py-pglite Postgres tests)
@@ -941,6 +942,10 @@ charts/ghillie/
 
 ### Building the runtime environment
 
+Use rootless Podman for both building and running the image in this procedure.
+The existing `docker-build` and `docker-run` Make targets remain Docker-only.
+Their image store is separate from the rootless Podman store.
+
 The root Dockerfile uses a pinned Python image for both build and runtime. The
 build-tools stage supplies Git, uv, Perl and a C toolchain. The builder takes
 Rust 1.93.1 from a digest-pinned image for the edition 2024 FemtoLogging crate
@@ -958,13 +963,15 @@ separately, then mount a private uv cache containing the locked wheels and
 build requirements at `/root/.cache/uv` for an offline build. Never copy a
 shared cache or credentials into the build context.
 
-Run this explicit operator test on Linux amd64. Set `cache` to a private,
-disposable uv cache with the locked native wheel already built under admission
-and no native build backend available. Keep the shared cache untouched. The
-test enables uv offline mode and disables networking for the build. It fails if
-Podman or the prepared cache is unavailable. It checks imports, executable
-paths and forbidden tools, then starts the default command with the stub broker
-and checks loopback health before removing its container and tag.
+The explicit operator test on Linux amd64 is required before merging the
+runtime image repair. Attach the sanitized result to the pull request. Set
+`cache` to a private, disposable uv cache with the locked native wheel already
+built under admission and no native build backend available. Keep the shared
+cache untouched. The test enables uv offline mode and disables networking for
+the build. It fails if Podman or the prepared cache is unavailable. It checks
+imports, executable paths and forbidden tools, then starts the default command
+with the stub broker and checks loopback health before removing its container
+and tag.
 
 ```sh
 podman build --target build-tools .

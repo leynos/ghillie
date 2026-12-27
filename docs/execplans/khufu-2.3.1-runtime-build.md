@@ -5,8 +5,8 @@ This ExecPlan is a living document. Keep `Constraints`, `Tolerances`, `Risks`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan`
 current.
 
-Status: IN PROGRESS. Warm build verified. Repeat full gates after review
-repairs.
+Status: IN PROGRESS. The warm operator test and installation controls passed.
+Renew repository gates after the review edits. Cold qualification remains open.
 
 Branch: `khufu-2.3.1-runtime-build`
 
@@ -55,8 +55,10 @@ overlay proves a merged Khufu release or consumer adoption.
 - Install dependencies in the builder with
   `uv sync --locked --no-editable --no-dev` using the repository `uv.lock`. Use
   the identical absolute virtual environment path and identical pinned Python
-  base image digest in builder and runtime stages. Do not introduce floating
-  resolution or an install-time Rust toolchain requirement.
+  base image digest in builder and runtime stages. Keep resolution locked.
+  Ghillie's builder alone provides Rust 1.93.1 for the existing native
+  dependency. Neither the Ghillie runtime nor an end user installing the Khufu
+  wheel needs a Rust toolchain. This changes no Khufu dependency.
 - Do not promote `asyncpg` or change the runtime dependency group in this task.
   Keep that application correction and its packaged-driver test for Ghillie
   task 4.2.2.
@@ -129,10 +131,23 @@ remaining increase. Configuration and prose budgets remain unchanged.
   Hypothesis Unicode cache), markdownlint, nixie and helm-lint. GitHub run
   52132005072 and CodeScene passed on that revision.
 - [x] Repair builder prerequisites and exercise both image controls.
-- [ ] Repeat repository gates and candidate qualification after review edits.
+- [x] Qualify `2a11d890b2d257edf3108777a4333a5e214ae3ea` with formatting,
+  typecheck, lint, test, workflow contracts, Markdown, Mermaid and Helm lint.
+  After precomputing the Hypothesis Unicode tables, 1,754 tests passed, 17
+  skipped and 12 snapshots passed. Hosted lint-test 52136036291 and CodeScene
+  passed. The separate image check ran without a skip.
+- [x] Exercise the missing-Git installation control and repeat the warm
+  operator check for review 8125020498.
+- [ ] Renew repository gates and hosted review after the test and guide edits.
 - [ ] Obtain cold source build evidence under compiler admission.
 
 ## Surprises & discoveries
+
+- Two test runs with cold Hypothesis Unicode tables failed the input
+  generation health check. Precomputing the tables preserved the health check.
+  These were test setup failures, separate from a cold image build.
+- The locked FemtoLogging source uses Rust edition 2024. The builder needs
+  a compatible Cargo and compiler, plus Perl FindBin for vendored OpenSSL.
 
 - The observed failure is specifically the final dependency install requiring
   Git. Separately, design §3.2 records `asyncpg` in the development dependency
@@ -143,6 +158,17 @@ remaining increase. Configuration and prose budgets remain unchanged.
   the candidate plus overlay, not the unmodified candidate.
 
 ## Decision log
+
+- Pin Rust 1.93.1 slim trixie to the image manifest
+  `sha256:c0a38f5662afdb298898da1d70b909af4bda4e0acff2dc52aea6360a9b9c6956`.
+  Select that toolchain explicitly to avoid following the checkout's floating
+  stable channel.
+- Pin Git `1:2.47.3-0+deb13u1`, build-essential `12.12`, Perl
+  `5.40.1-6+deb13u1` and `uv==0.13.2` in build-tools. Review these pins with
+  the Python base. Debian repository availability can still change.
+- Use only a disposable copy of a private wheel cache prepared under host
+  compiler admission. Exclude Maturin, force uv offline and disable the
+  container network. Treat this as warm evidence only.
 
 - Resolve the VCS dependency and install pinned artefacts during image build
   using builder-stage tooling. Keep Git and build-only tools out of final image.
@@ -418,3 +444,62 @@ to repeat it. The explicit test passed once with no skips.
 This exercise did not compile Rust inside Podman. Cold compilation requires an
 admitted build environment. The warm check proves neither a refreshed Khufu
 integration nor deployed report behaviour.
+
+## Installation evidence for review 8125020498
+
+At `2a11d890b2d257edf3108777a4333a5e214ae3ea`, direct rootless Podman and the
+installed Khufu development wheel with SHA-256
+`25794ed62852ad0ce34fe996417cc22f1c7db3caaafe2689020d8b3df8c2d0b5` produced the
+same warm image ID,
+`7e661d7320381251a065b05fd824f6b7a6638fad3e1d1b133247b648e519858b`. The native
+logging import, absence of build tools, HTTP 200 with a stub broker and
+teardown passed. The Dockerfile remains unchanged in this repair.
+
+Use the intermediate image immediately after the successful tool probes and
+before dependency installation. Its ID was
+`861cc3ed295e01bc979e560a7fbfb3f7747d5e63d48882ff9c65c4af9bd3da39`. The project
+and lock hashes matched the checkout. The layer had no virtual environment. The
+following control runs inside a disposable container only.
+
+```sh
+podman run --pull=never --rm --network=none --entrypoint /bin/sh "$builder" -ec '
+  git --version
+  uv --version
+  mv /usr/bin/git /usr/bin/git-disabled
+  hash -r
+  export UV_CONCURRENT_DOWNLOADS=1 UV_CONCURRENT_BUILDS=1 UV_NO_PROGRESS=1
+  ! command -v git || exit 44
+  uv sync --locked --no-editable --no-dev'
+```
+
+Git reported 2.47.3 before removal. The install itself exited 1 for the locked
+FemtoLogging revision with `Git executable not found`. The control did not stop
+at the earlier tool probe. In a separate fresh container from the same layer,
+use the private prepared cache described above.
+
+```sh
+podman run --pull=never --rm --network=none --volume "$cache:/root/.cache/uv:Z" \
+  --env UV_OFFLINE=true --entrypoint /bin/sh "$builder" -ec '
+  git --version
+  uv sync --locked --no-editable --no-dev
+  /app/.venv/bin/python -I -c "import femtologging, ghillie"'
+```
+
+Git 2.47.3 was available at installation. The warm sync installed 27 packages
+and the import check exited zero. The required pre-merge operator gate used the
+same prepared wheel input with offline mode and no container network.
+
+```sh
+GHILLIE_IMAGE_UV_CACHE="$cache" uv run --offline --locked pytest -q -m e2e tests/e2e/runtime_image.py
+```
+
+The operator result was `1 passed in 19.10s`. Both disposable builder
+containers and the private cache copy were removed. The operator test verified
+image ownership before removing its tag. No cold native compilation, report
+operation or consumer adoption is established by this receipt.
+
+The recipe guards initially missed all five new mutations. Bypassing the
+Git-bearing stage, removing the selected Rust version, unpinning uv and
+dropping either the rustc or Perl probe each failed its regression case before
+the guards changed. All 20 recipe cases then passed. Ruff and ty passed.
+CodeScene scored the recipe test 10.00.
