@@ -503,3 +503,20 @@ Git-bearing stage, removing the selected Rust version, unpinning uv and
 dropping either the rustc or Perl probe each failed its regression case before
 the guards changed. All 20 recipe cases then passed. Ruff and ty passed.
 CodeScene scored the recipe test 10.00.
+
+### Managed-host guide verification
+
+At `c4740cb`, hosted lint and tests passed in run `52139253213` and CodeScene
+passed. Review 8125540825 identified that the operator test removes its tag.
+The developer guide now provides a separate offline build and both guides use a
+fresh tag for the local check.
+
+The documented rootless Linux amd64 build used a private copy of the prepared
+cache without Maturin, no network and no pulls. The resulting image was
+`2a1c47d2dfdcf80c0a4aa1b034b486b86f8a0b0d7ad587c4d5dd8c1f18b58f49`. Isolated
+Python imported Ghillie and FemtoLogging and found no Git, Cargo, rustc, uv or
+GCC on the runtime path. An immediate request reset during startup. Repeating
+the launch with the documented retry returned healthy and ready JSON on the
+allocated loopback port. Podman ignored the OCI health instruction, so both
+checks used HTTP directly. Both containers, the verified temporary tag and the
+disposable cache copy were removed. Cold qualification remains outstanding.

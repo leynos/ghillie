@@ -979,6 +979,30 @@ podman build --target rust-tools .
 GHILLIE_IMAGE_UV_CACHE="$cache" uv run --offline --locked pytest -q -m e2e tests/e2e/runtime_image.py
 ```
 
+The operator test removes its tag. To keep a runnable image on a managed host,
+use a fresh disposable copy of the prepared cache described above. Set `cache`
+to its absolute path outside the build context. Ensure the two tool stages
+above are warm. Run this from the repository root in Bash and continue only if
+the build succeeds.
+
+```bash
+tag="localhost/ghillie:preview-$(cat /proc/sys/kernel/random/uuid)"
+(
+  set -eu
+  if podman image exists "$tag"; then exit 1; else test "$?" -eq 1; fi
+  config=$(mktemp)
+  trap 'unlink "$config"' EXIT
+  printf 'offline = true\n' > "$config"
+  podman build --pull=never --network=none --platform linux/amd64 \
+    --volume "$cache:/root/.cache/uv:Z" \
+    --volume "$config:/etc/uv/uv.toml:ro,Z" --tag "$tag" .
+)
+```
+
+Discard the disposable cache copy after the build. Keep the same shell for
+[the local packaging check](users-guide.md#running-the-container), which uses
+`$tag` and removes the tag after checking ownership.
+
 Check the installed FemtoLogging direct URL metadata against the Git revision in
 `uv.lock`. Verify that Git, Cargo, rustc and C compilers are absent. A warm
 build establishes packaging with the supplied cache. Record a cold build
