@@ -1,0 +1,289 @@
+# Khufu 2.3.1. Make Ghillie's image build reproducible without runtime Git
+
+This ExecPlan is a living document. Keep `Constraints`, `Tolerances`, `Risks`,
+`Progress`, `Surprises & discoveries`, `Decision log`,
+`Outcomes & retrospective`, `Conformance basis`, and `Verification plan`
+current.
+
+Status: APPROVED (review corrections incorporated; implementation not started)
+
+Branch: `khufu-2.3.1-runtime-build`
+
+Roadmap item: Khufu 2.3.1 image-build witness; Ghillie application task 4.2.2
+remains separate.
+
+## Purpose / big picture
+
+Khufu's frozen build path must be able to build the actual Ghillie source
+revision `bbdfa6177783d620ec905c1f3171669bdb07c6a1`. The observed image build
+fails during the final dependency installation because a VCS dependency needs
+Git and the final stage does not contain it. Use locked, non-editable,
+no-development dependency installation in the builder with `uv.lock`, then
+transfer only runtime artefacts into the final stage. Keep Git in the builder
+for VCS resolution and keep the final runtime free of Git and build tooling.
+
+The outcome is a reproducible rootless Podman image build using the exact
+immutable Khufu candidate `02606b9` as the orchestration witness. This
+candidate identity must be resolved to a full commit and recorded before
+implementation. Any local overlay used to exercise the candidate is separate
+evidence: record its exact content and limitation, and do not claim that an
+overlay proves a merged Khufu release or consumer adoption.
+
+## Conformance basis
+
+- Khufu roadmap 2.3.1 covers frozen build contexts, drift detection, qualified
+  image identity, and real consumer build witnesses. Khufu 2.3.2 owns archive
+  export and kind import.
+- Ghillie roadmap 4.2.2 separately owns promoting `asyncpg` to runtime
+  dependencies and proving it in the built image. This plan does not implement
+  or close 4.2.2.
+- Ghillie design and packaging contracts in `docs/`, the rootless Podman
+  substrate, and the locked dependency workflow govern this image change.
+- Current source baseline is `bbdfa6177783d620ec905c1f3171669bdb07c6a1`.
+  Verify the branch head and relevant Dockerfile/dependency lock inputs before
+  implementation.
+- Khufu build candidate is `02606b9` as supplied by the parent task. Resolve
+  and record its full immutable commit ID and exact base. Do not fetch a moving
+  branch tip as a substitute.
+
+## Constraints
+
+- Keep Git and any required build-only tools in the builder stage. The final
+  runtime stage must not contain Git, compilers, package managers beyond what
+  the application needs, or source-control credentials.
+- Install dependencies in the builder with
+  `uv sync --locked --no-editable --no-dev` using the repository `uv.lock`. Use
+  the identical absolute virtual environment path and identical pinned Python
+  base image digest in builder and runtime stages. Do not introduce floating
+  resolution or an install-time Rust toolchain requirement.
+- Do not promote `asyncpg` or change the runtime dependency group in this task.
+  Keep that application correction and its packaged-driver test for Ghillie
+  task 4.2.2.
+- Keep image stages and dependency flow explicit. Copy only the installed
+  runtime environment or built wheel artefacts needed for the app. No Git
+  repository or credential material enters the final image. The final image
+  inspection must prove Git, Cargo, Rust, and C compiler executables are absent.
+- Build with the direct immutable Khufu candidate 02606b9 where feasible and
+  record any overlay needed to bridge missing candidate functionality. An
+  overlay's diff and digest are evidence of a test limitation, not of candidate
+  or release adoption.
+- Use rootless Podman for the real build. Do not add Docker or k3d compatibility
+  and do not use rootful fallback.
+- Do not make Ghillie runtime behaviour or report-domain smoke claims from image
+  build success alone.
+
+## Tolerances
+
+Compare against Ghillie baseline `bbdfa6177783d620ec905c1f3171669bdb07c6a1`.
+Count changed non-ExecPlan files using `git diff --name-only BASE...HEAD` and
+net lines using `git diff --numstat`. Dockerfile and dependency configuration
+are configuration; tests and executable scripts are code; prose outside
+ExecPlans is documentation. Exclude all ExecPlan files from every size budget.
+
+- Files: stop above 6 changed non-ExecPlan files.
+- Code: stop above 180 net lines.
+- Configuration: stop above 150 net lines.
+- Documentation: stop above 100 net lines, excluding ExecPlans.
+- Dependencies: stop if a new runtime or development dependency is needed.
+- Architecture: stop if Git must be present in the final runtime or dependency
+  resolution cannot use pinned inputs.
+- Interface: stop if the app entrypoint or external runtime contract must
+  change for this packaging repair.
+- Iterations: stop after three focused build-repair rounds.
+- Ambiguity: stop if the VCS dependency cannot be materialized as a locked
+  builder artefact without altering its accepted version/source.
+
+## Risks
+
+- Risk: a builder-produced environment includes unintended build tools or
+  credentials. Severity: high. Likelihood: medium. Mitigation: inspect the
+  final image filesystem and installed distributions, and use only build-stage
+  credentials if they are genuinely required.
+- Risk: the fix masks the separate asyncpg runtime omission. Severity: high.
+  Likelihood: medium. Mitigation: test only the Git-dependent dependency
+  installation and explicitly record asyncpg as unresolved under 4.2.2.
+- Risk: an overlay creates false confidence in the immutable Khufu candidate.
+  Severity: medium. Likelihood: medium. Mitigation: record candidate commit,
+  overlay diff digest, commands, and exact capability supplied by the overlay.
+
+## Progress
+
+- [x] Read Ghillie `AGENTS.md`.
+- [x] Confirm worktree head `bbdfa6177783d620ec905c1f3171669bdb07c6a1`.
+- [x] Confirm CodeGraph finds the Ghillie image build path and runtime entry
+  point.
+- [ ] Review plan before implementation.
+- [ ] Reproduce the final-stage Git failure with the pinned Khufu candidate.
+- [ ] Fix locked dependency installation in the builder and clean runtime
+  stage.
+- [ ] Build and inspect the resulting rootless Podman image.
+
+## Surprises & discoveries
+
+- The observed failure is specifically the final dependency install requiring
+  Git. Separately, design §3.2 records `asyncpg` in the development dependency
+  group while the Dockerfile installs without that group. That second issue is
+  deliberately deferred to Ghillie 4.2.2.
+- The direct Khufu candidate may need an overlay to expose the 2.3.1 build path.
+  Record the overlay's exact scope and digest. The image result then witnesses
+  the candidate plus overlay, not the unmodified candidate.
+
+## Decision log
+
+- Resolve the VCS dependency and install pinned artefacts during image build
+  using builder-stage tooling. Keep Git and build-only tools out of final image.
+- Keep `asyncpg` promotion and Ghillie report-domain smoke work in their
+  separate 4.2.2 and 4.2.3 tasks.
+- No runtime API or application configuration change is authorized by this
+  plan.
+
+## Outcomes & retrospective
+
+Not started. Record failure reproduction, repaired image build evidence,
+candidate and overlay identities, final image digest, runtime contents, and
+remaining 4.2.2 limitation here.
+
+## Verification plan
+
+Model the image as two stages. The builder receives the source revision, locked
+dependency inputs, Git, and any explicitly required build tools. It produces
+pinned wheels or an installed runtime environment. The final stage receives
+only runtime artefacts and runtime libraries. It has no Git executable and no
+VCS credentials. The builder may resolve a VCS dependency only at its locked
+immutable revision.
+
+Verify these obligations:
+
+1. The unmodified baseline reproduces the final install failure because Git is
+   unavailable at that stage. Classify it by the specific executable-not-found
+   evidence and distinguish it from registry resolution, DNS, TLS, or other
+   network failures. Capture bounded error classification and exit status only,
+   without credentials or unrestricted build logs.
+2. The repaired build runs `uv sync --locked --no-editable --no-dev` from
+   `uv.lock` with builder-stage Git. Builder and runtime stages use the same
+   absolute virtual environment path and pinned Python base image digest. The
+   resulting runtime imports the FemtoLogging distribution at the locked Git
+   revision without Git, Cargo, Rust, or C compiler executables in the final
+   image.
+3. The final image starts its configured Ghillie runtime process and has the
+   expected installed application distribution. This check is packaging
+   evidence only; full report-domain behaviour remains 4.2.3.
+4. The asyncpg dependency state is unchanged by this PR and remains explicitly
+   pending 4.2.2. Do not treat successful Git dependency installation as driver
+   qualification.
+5. The Khufu candidate is the resolved full commit for `02606b9`. If an overlay
+   is used, record its diff and digest, verify no consumer Dockerfile or
+   dependency behaviour is hidden, and state exactly what the candidate could
+   not do without it.
+6. Retry and cleanup are bounded. Remove only images and build artefacts
+   created by this task, identified by their recorded digest/tag.
+
+Use the Ghillie focused image-build test and rootless Podman. First run the
+baseline and capture the expected final-stage failure. Verify the failure says
+Git executable is unavailable; classify any registry, name resolution, TLS, or
+connectivity failure separately and do not call it the target defect. Then
+apply the minimal Dockerfile change and rerun. Add an intentional negative
+control that removes Git from the builder stage or routes final install through
+the old path and proves the exact failure returns. Add another assertion that
+fails if Git is present in the final image. Restore the correct Dockerfile
+before the final green run. Verify both the process-level `git` availability
+during builder installation and absence of Git from the runtime image.
+
+## Interfaces and dependencies
+
+Keep the Ghillie container entrypoint, environment variable names, chart,
+application API, and runtime dependencies unchanged. Limit the implementation
+to the Dockerfile and focused image-build assertions unless evidence requires a
+small build helper update. No new dependency is planned.
+
+## Plan of work
+
+### EP-M1. Reproduce the pinned-candidate failure
+
+Resolve the full commit for Khufu candidate `02606b9`, verify its base, and
+record the exact Khufu source tree digest separately from any overlay diff
+digest. Record an overlay as a separate tree/input, never as part of the
+immutable candidate ID. Build Ghillie baseline
+`bbdfa6177783d620ec905c1f3171669bdb07c6a1` with rootless Podman using that
+candidate. Reproduce the final dependency install failure due to missing Git.
+Ensure failed image layers and staging objects created by this test are cleaned
+up by exact identity.
+
+### EP-M2. Separate builder installation from runtime contents
+
+Write a failing test that identifies the builder-stage requirement and
+final-image prohibition. Adjust only the build stages so locked dependencies
+are materialized while Git is available during build and only runtime artefacts
+reach the clean final stage. Do not change asyncpg dependency groups. Rebuild
+the image and inspect its contents and runtime entrypoint.
+
+### EP-M3. Qualify through the pinned Khufu build path
+
+Use the direct immutable Khufu candidate and the real Ghillie source revision
+to perform the rootless image build. Record the resulting image digest and the
+candidate/overlay limitation. Run the exact negative controls, restore the
+correct implementation, and confirm the final image excludes Git. Stop short of
+chart deployment, asyncpg qualification, and report-domain parity.
+
+## Concrete steps
+
+Working directory: this Ghillie worktree. Confirm the full current base and the
+exact candidate/overlay before any build. Run focused tests red first, then the
+same tests green. Run the repository's relevant image contract and Dockerfile
+lint checks after implementation; full gates wait until the owner review
+approves this plan.
+
+## Validation and acceptance
+
+- Pinned baseline reproduces the Git-missing final dependency installation
+  failure.
+- Pinned build candidate can build the corrected image from locked dependency
+  inputs using rootless Podman.
+- Git is available only in the build stage and absent from the final runtime.
+  Cargo, Rust, and C compiler executables are absent as well.
+- Builder and runtime use the same absolute virtual environment path and the
+  identical pinned Python base image digest.
+  `uv sync --locked --no-editable --no-dev` succeeds from `uv.lock`, and
+  FemtoLogging imports from its locked revision.
+- `asyncpg` remains unchanged and is recorded as pending Ghillie 4.2.2.
+- Candidate identity and overlay limitation are explicit; no release or
+  unmodified-candidate claim is made when an overlay is used.
+- Image build evidence does not claim Ghillie application or report-domain
+  parity.
+
+## Idempotence and recovery
+
+The build is repeatable for identical source, lock, and candidate inputs. If
+the build fails, retain the bounded failure summary and remove only the
+task-owned failed image/tag and layers that the builder can safely remove. If
+the Khufu overlay changes, record a new digest and rerun the candidate build.
+Do not silently rebase, update the source revision, or claim the old build
+still applies.
+
+## Artefacts and notes
+
+Record full Ghillie source revision, full Khufu candidate revision and base,
+Khufu source tree digest, overlay digest and scope if any, repaired Ghillie
+image ID/digest, Podman version, locked dependency identity, failure and
+success exit codes, image ID/digest, final image Git check, cleanup result, and
+unresolved asyncpg limitation. Do not store credentials or unbounded logs.
+
+## Milestones and plateaus
+
+- EP-M1: exact baseline failure and candidate identity recorded.
+- EP-M2: minimal builder/runtime stage fix with focused red/green evidence.
+- EP-M3: rootless Podman image qualification and cleanup.
+
+## Revision note
+
+- 2026-12-27: Initial plan drafted from Ghillie source revision
+  `bbdfa6177783d620ec905c1f3171669bdb07c6a1` and the Khufu 2.3.1 build witness.
+  The distinct asyncpg correction remains Ghillie 4.2.2.
+
+- 2026-12-27: Review fixed builder installation to locked `uv sync` with
+  `--no-editable --no-dev`, identical absolute venv path and pinned Python base
+  digest across stages. Added FemtoLogging locked-revision import and final
+  image checks for Git, Cargo, Rust, and C compiler absence. Distinguished
+  missing-Git failure from registry/network errors and separated Khufu source,
+  overlay, and repaired Ghillie image identities. Approved for implementation
+  after the requested independent plan review.
