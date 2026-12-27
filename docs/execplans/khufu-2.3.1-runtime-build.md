@@ -520,3 +520,18 @@ the launch with the documented retry returned healthy and ready JSON on the
 allocated loopback port. Podman ignored the OCI health instruction, so both
 checks used HTTP directly. Both containers, the verified temporary tag and the
 disposable cache copy were removed. Cold qualification remains outstanding.
+
+### Startup reset handling
+
+Review 8126192061 identified a retry gap on `10e73130`. Injecting a connection
+reset into each of the request and response phases failed both tests with probe
+exit 1. The revised in-container probe returns zero with empty output for
+either reset so the existing 20-second loop retries. Only HTTP 200 ends the
+wait successfully. Each isolated interpreter test requires a diagnostic from
+the injected failure to prove the selected phase ran.
+
+The warm operator command above passed all three cases in 29.87 seconds with no
+skips. It used a disposable copy of the prepared cache and removed its
+container and tag. This proves the injected resets and the healthy image
+separately. No reset was observed on the real in-container path. Ruff, ty and
+CodeScene passed for the operator test. Cold qualification remains open.

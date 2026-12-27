@@ -29,9 +29,9 @@ import http.client
 connection = http.client.HTTPConnection('127.0.0.1', 8080, timeout=2)
 try:
     connection.request('GET', '/health')
-except ConnectionRefusedError:
+    print(connection.getresponse().status)
+except (ConnectionRefusedError, ConnectionResetError):
     raise SystemExit(0)
-print(connection.getresponse().status)
 """
 
 
@@ -114,3 +114,24 @@ def test_packaged_image(tmp_path: Path) -> None:
     finally:
         assert _podman("image", "inspect", "--format", "{{.Id}}", tag) == identity
         _podman("image", "rm", "--no-prune", tag)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("phase", ["request", "getresponse"])
+def test_startup_reset(phase: str) -> None:
+    """A reset must ask the caller to retry without emitting a healthy status."""
+    reset = f"""
+import sys
+from unittest.mock import patch
+def fail(*args):
+    print("reset", file=sys.stderr)
+    raise ConnectionResetError
+patch('http.client.HTTPConnection.request').start()
+patch('http.client.HTTPConnection.{phase}', side_effect=fail).start()
+"""
+    status, stdout, stderr = local["python"]["-I", "-c", reset + _HEALTH].run(
+        retcode=None
+    )
+    assert stderr == "reset\n"
+    assert status == 0
+    assert stdout == ""
