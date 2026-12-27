@@ -1262,11 +1262,13 @@ uv run pytest -q tests/unit/test_conftest_external_postgres.py \
 The generated reset test commits batches of rows, resets the schema and checks
 both the marker table and the rebuilt Silver table. The socket state machine
 exercises worker startup, reconnects, shutdown and cleanup. Phlump owns
-readiness retries below this boundary. Its regression forces an initial refusal
-followed by success in each transport because the original defect disabled
-every attempt after the first. The timeout and child-exit tests cover the other
-stopping conditions. Ghillie probes two fresh connections after startup and
-propagates either failure to the backend selector.
+readiness retries below this boundary. Its deterministic tests use a two-second
+deadline and half-second intervals, so each transport permits four attempts.
+They cover success or child exit after zero through three refusals and timeout
+after four. Every socket must close once, and the manager must stop probing at
+the terminal event. This exhausts the attempt counts for that schedule without
+depending on wall-clock timing. Ghillie probes two fresh connections after
+startup and propagates either failure to the backend selector.
 
 Force SQLite for faster local iteration:
 

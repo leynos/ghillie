@@ -167,7 +167,7 @@ markers = [
 ]
 
 [tool.uv.sources]
-py-pglite = { git = "https://github.com/leynos/phlump.git", rev = "3de6cdec9b11636328cffcb0d115b93f69335f9a" }
+py-pglite = { git = "https://github.com/leynos/phlump.git", rev = "9901b43b3c684db9e215035a56c63808a88441de" }
 
 [tool.uv]
 package = true
