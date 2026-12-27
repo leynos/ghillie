@@ -23,7 +23,12 @@ def _check_stages(recipe: str) -> None:
     )
     assert bases[-1] == bases[0], "Keep the same Python ABI across stages"
     boundary = max(i for i, step in enumerate(steps) if step[0] == "FROM")
-    builder, runtime = steps[:boundary], steps[boundary:]
+    _check_builder(steps[:boundary])
+    _check_runtime(steps[boundary:])
+
+
+def _check_builder(builder: list[list[str]]) -> None:
+    """Require the lock and Git before the sole production install."""
     syncs = [step for step in builder if step[:3] == ["RUN", "uv", "sync"]]
     assert len(syncs) == 1, "Install dependencies once in the builder"
     assert set(syncs[0][3:]) == {"--locked", "--no-editable", "--no-dev"}, (
@@ -36,6 +41,10 @@ def _check_stages(recipe: str) -> None:
     assert any(step[0] == "RUN" and "git" in step for step in inputs), (
         "Git must be available before resolving the locked revision"
     )
+
+
+def _check_runtime(runtime: list[list[str]]) -> None:
+    """Keep the installed environment intact and the runtime free of installers."""
     copies = [step for step in runtime if step[:2] == ["COPY", "--from=build"]]
     assert copies == [["COPY", "--from=build", "/app/.venv", "/app/.venv"]], (
         "Transfer only the installed virtual environment without relocation"
@@ -53,6 +62,8 @@ def test_runtime_image_installation() -> None:
 @pytest.mark.parametrize(
     ("before", "after", "diagnostic"),
     [
+        ("python:3.14-slim@", "python:3.14-slim-", "Pin the Python image"),
+        ("RUN uv sync", "RUN uv sync\nRUN uv sync", "Install dependencies once"),
         ("--locked", "", "locked production"),
         ("uv.lock", "", "Copy the lock"),
         (" git ", " ", "Git must"),
