@@ -1,44 +1,26 @@
-# Ghillie container image
-# Multi-stage build for minimal runtime image size
-#
-# Build:
-#   docker build -t ghillie:local .
-#
-# Run:
-#   docker run --rm -p 8080:8080 ghillie:local
+# Build with rootless Podman from the repository root.
+FROM python:3.14-slim@sha256:6a27522252aef8432841f224d9baaa6e9fce07b07584154fa0b9a96603af7456 AS build-tools
 
-# =============================================================================
-# Build stage: Create wheel from source
-# =============================================================================
-FROM python:3.14-slim@sha256:6a27522252aef8432841f224d9baaa6e9fce07b07584154fa0b9a96603af7456 AS build
+# The locked FemtoLogging source is a Git dependency with a native extension.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git build-essential \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv==0.13.2
 
-WORKDIR /build
+FROM build-tools AS build
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+COPY ghillie ./ghillie
+RUN uv sync --locked --no-editable --no-dev
 
-# Install build dependencies with pinned versions for reproducibility
-RUN pip install --no-cache-dir pip==24.3.1 wheel==0.45.1 setuptools==75.6.0
-
-# Copy package definition first (for better layer caching)
-COPY pyproject.toml README.md /build/
-
-# Copy source code
-COPY ghillie /build/ghillie
-
-# Build wheel
-RUN pip wheel --no-deps --wheel-dir /wheels .
-
-# =============================================================================
-# Runtime stage: Minimal image with installed package
-# =============================================================================
 FROM python:3.14-slim@sha256:6a27522252aef8432841f224d9baaa6e9fce07b07584154fa0b9a96603af7456
 
 WORKDIR /app
-
-# Create non-root user for security
 RUN useradd --create-home --shell /bin/bash --uid 1000 ghillie
 
-# Copy wheel from build stage and install
-COPY --from=build /wheels /wheels
-RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+# Console scripts contain absolute interpreter paths.
+COPY --from=build /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy entrypoint script with execute permissions
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/ghillie-entrypoint

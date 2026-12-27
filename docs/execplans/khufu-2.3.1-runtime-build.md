@@ -5,7 +5,7 @@ This ExecPlan is a living document. Keep `Constraints`, `Tolerances`, `Risks`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan`
 current.
 
-Status: APPROVED (review corrections incorporated; implementation not started)
+Status: IN PROGRESS. Warm build verified. Full repository gates pending.
 
 Branch: `khufu-2.3.1-runtime-build`
 
@@ -112,11 +112,11 @@ ExecPlans is documentation. Exclude all ExecPlan files from every size budget.
 - [x] Confirm worktree head `bbdfa6177783d620ec905c1f3171669bdb07c6a1`.
 - [x] Confirm CodeGraph finds the Ghillie image build path and runtime entry
   point.
-- [ ] Review plan before implementation.
-- [ ] Reproduce the final-stage Git failure with the pinned Khufu candidate.
-- [ ] Fix locked dependency installation in the builder and clean runtime
+- [x] Review plan before implementation.
+- [x] Reproduce the final-stage Git failure with the pinned Khufu candidate.
+- [x] Fix locked dependency installation in the builder and clean runtime
   stage.
-- [ ] Build and inspect the resulting rootless Podman image.
+- [x] Build and inspect the resulting rootless Podman image.
 
 ## Surprises & discoveries
 
@@ -139,9 +139,82 @@ ExecPlans is documentation. Exclude all ExecPlan files from every size budget.
 
 ## Outcomes & retrospective
 
-Not started. Record failure reproduction, repaired image build evidence,
-candidate and overlay identities, final image digest, runtime contents, and
-remaining 4.2.2 limitation here.
+### EP-M1. Frozen baseline
+
+On 27 December 2026 the Khufu planning commit
+`02606b95789ce7417c0d851c300dacf4ece6e0bd` had parent
+`9e1870a73a09bdc25eb525ed2fceb40e45d6948e` and Git tree
+`804d423de9c8a8b5c5fb918125cf0849a1fa3efa`. It lacks the build adapter. The
+installed development wheel incorporated the 2.3.1 implementation and
+predecessor integration with `e4dab8efceac3b82c6cceb0fc730908219c2ebf7`. The
+leased experiment retained `khufu-runtime.patch`, the binary Git diff from that
+planning commit over khufu, pyproject.toml and uv.lock. This adds frozen
+staging, the Podman adapter and durable intent and outcome recording. No
+Ghillie input was changed by the overlay.
+
+- Runtime patch SHA-256
+  `1c4a969cb656793c55ca41dac3929c9f6fdaea9598959d55e9171ab84cdad3f5`.
+- Installed Khufu wheel SHA-256
+  `fc4ef8cb17498b56b6321f3765a1fa0d18d7acbd7e8e91b4ea719cf90338816a`.
+- Ghillie baseline fingerprint
+  `c5fae0b3194417b66a230b10c67ef862ac45ba1ac472a80e88eae8772b62db6e`.
+
+The first attempt correctly refused an in-repository ledger. The external
+private workspace then recorded failure with exit 7 and no image. A separate
+rootless Podman 5.8.2 build exited 1 in the runtime wheel install. Git version
+lookup failed with errno 2. Both reservations were absent afterwards.
+
+### EP-M2. Installation and negative controls
+
+The original recipe failed the new installation check because it had no builder
+sync. The corrected recipe passed all six checks under
+`uv run --locked --offline pytest -q tests/test_runtime_image.py`. Removing the
+lock flag, lock input or Git, relocating the virtual environment and injecting
+a runtime pip install each triggered its own rejection. Focused Ruff and ty
+checks passed. The root lock file was unchanged.
+
+### EP-M3. Warm rootless build
+
+The context was a clean export of Ghillie planning checkpoint
+`99bd6af55e20d3cb0e210d16c5204c845a76aceb` plus the revised Dockerfile, two
+guides and focused test, before this evidence update. The Dockerfile SHA-256 was
+`f3c15145e443ad0d15dd79edfe2ab6506bcfe471661ef86b2769f2c26fa69be9`. The frozen
+fingerprint was
+`2928675f3f4689921574cff7496abe8992dc3f2bb1913d2c57363fbb51557f9d`.
+
+The managed host's cached CPython 3.14 wheel for FemtoLogging came from the
+locked Git revision `691a73962df8f99308a82348d99c4f707c245e63`. uv rejects a
+Git requirement under UV_NO_BUILD_PACKAGE even with this wheel present.
+Instead, a private uv cache held the matching wheel and its unpacked entry. A
+locked host sync populated the remaining inputs. After preparing the tools
+stage, the offline rootless build from the developer guide installed 27
+packages without container network access. A separate offline replay of the
+frozen stage reused that installation. The installed Khufu probe then built
+from the same layers with `--pull=never --platform linux/amd64`, verified the
+staged inputs and reopened the ledger. Both builds exited zero and produced the
+same ID.
+
+- FemtoLogging wheel SHA-256
+  `6d4cac119a07111d7c2918a9a3a8d7747338bd5b91e1d1798cac4b400eacb3aa`.
+- Native extension SHA-256 in both the wheel and the image
+  `a5f996cd235d3a08ab60edbe627c90a30d568027ec1c0e2b2e9dd59b42f2c9cd`.
+- Image ID
+  `d8e69ff8945b7f3374a0701d238a81c243a08e72423cfdea483e0edfc8c56f8b`.
+- Manifest digest
+  `sha256:e5295f533a54da4f25de0ef191d2c3ac063e0512c9f24f8d99182a00b05e78ca`.
+
+The installed Ghillie 1.0.0 and FemtoLogging 0.1.0 imports ran as UID 1000 from
+/app/.venv. The direct URL metadata matched the full Git pin. Checks found no
+Git, Cargo, rustc, C compiler or uv executable, Git checkout or credential file
+under the inspected application, home and system paths. The base includes
+/usr/share/gcc data. The runtime correctly refused a missing broker. With
+GHILLIE_ALLOW_STUB_BROKER=1 the default command served HTTP 200 on /health
+inside the isolated container. The driver asyncpg was absent. No report
+operation, cold build or published Khufu was qualified.
+
+The owned container was stopped and removed. The harness removed its private
+stages. After ID verification both the local build tag and the Khufu tag were
+removed without pruning shared layers. Both absence checks exited 1.
 
 ## Verification plan
 
@@ -287,3 +360,7 @@ unresolved asyncpg limitation. Do not store credentials or unbounded logs.
   missing-Git failure from registry/network errors and separated Khufu source,
   overlay, and repaired Ghillie image identities. Approved for implementation
   after the requested independent plan review.
+
+- 2026-12-27. Recorded the warm offline installation, installed candidate
+  overlay and verified teardown. Keep full gates and cold-build evidence
+  distinct from the successful warm probe.

@@ -939,6 +939,35 @@ charts/ghillie/
     NOTES.txt             # Post-install instructions
 ```
 
+### Building the runtime environment
+
+The root Dockerfile uses a pinned Python image for both build and runtime. The
+build-tools stage supplies Git and uv. The builder runs
+`uv sync --locked --no-editable --no-dev`. Keep the virtual environment at
+`/app/.venv` in both stages because generated console scripts use absolute
+interpreter paths. Copying an application wheel alone leaves the runtime
+installer responsible for fetching the Git dependency.
+
+Run `uv run --locked pytest -q tests/test_runtime_image.py` for recipe checks.
+Use a real rootless build to verify the installed packages. On a managed host,
+prepare native wheels under compiler admission. Warm the build-tools stage
+separately, then mount a private uv cache containing the locked wheels and
+build requirements at `/root/.cache/uv` for an offline build. Never copy a
+shared cache or credentials into the build context.
+
+With a fresh tag and a private cache directory, run the following commands.
+
+```sh
+podman build --target build-tools .
+podman build --network=none --volume "$cache:/root/.cache/uv:Z" --tag "$tag" .
+podman run --rm --network=none "$tag" python -I -c 'import ghillie, femtologging'
+```
+
+Check the installed FemtoLogging direct URL metadata against the Git revision in
+`uv.lock`. Verify that Git, Cargo, rustc and C compilers are absent. A warm
+build establishes packaging with the supplied cache. Record a cold build
+separately before claiming an empty-cache installation.
+
 ### Installing for local k3d development
 
 Local k3d uses hostless ingress (empty `host: ""`), relying on Traefik as the

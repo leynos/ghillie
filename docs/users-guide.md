@@ -1319,22 +1319,23 @@ Build the image locally using the provided Makefile target:
 make docker-build
 ```
 
-This produces an image tagged `ghillie:local` using a multi-stage build. The
-build stage creates a wheel from the source, and the runtime stage installs it
-into a minimal Python 3.14 slim image with a non-root user.
+The build installs Ghillie and its locked runtime dependencies in a virtual
+environment while Git is available. The final Python 3.14 slim image runs as a
+non-root user and receives the installed environment without the build tools.
 
-Alternatively, build directly with Docker:
+For a rootless Podman build from the repository root, use a fresh local tag.
 
 ```bash
-docker build -t ghillie:local .
+podman build --tag localhost/ghillie:local .
 ```
 
 ### Running the container
 
-Run the container locally to verify the build:
+For a local packaging check, permit the stub broker explicitly. Keep this
+setting out of production. This check covers the health endpoint only.
 
 ```bash
-docker run --rm -p 8080:8080 ghillie:local
+podman run --rm -e GHILLIE_ALLOW_STUB_BROKER=1 -p 127.0.0.1:8080:8080 localhost/ghillie:local
 ```
 
 The container starts the Granian server and logs a startup message. Verify the
