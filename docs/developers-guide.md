@@ -942,7 +942,10 @@ charts/ghillie/
 ### Building the runtime environment
 
 The root Dockerfile uses a pinned Python image for both build and runtime. The
-build-tools stage supplies Git and uv. The builder runs
+build-tools stage supplies Git, uv, Perl and a C toolchain. The builder takes
+Rust 1.93.1 from a digest-pinned image for the edition 2024 FemtoLogging crate
+and uses Perl and Make for vendored OpenSSL. Refresh Debian package pins with
+the base image when repository versions change. The builder runs
 `uv sync --locked --no-editable --no-dev`. Keep the virtual environment at
 `/app/.venv` in both stages because generated console scripts use absolute
 interpreter paths. Copying an application wheel alone leaves the runtime
@@ -955,12 +958,18 @@ separately, then mount a private uv cache containing the locked wheels and
 build requirements at `/root/.cache/uv` for an offline build. Never copy a
 shared cache or credentials into the build context.
 
-With a fresh tag and a private cache directory, run the following commands.
+Run this explicit operator test on Linux amd64. Set `cache` to a private,
+disposable uv cache with the locked native wheel already built under admission
+and no native build backend available. Keep the shared cache untouched. The
+test enables uv offline mode and disables networking for the build. It fails if
+Podman or the prepared cache is unavailable. It checks imports, executable
+paths and forbidden tools, then starts the default command with the stub broker
+and checks loopback health before removing its container and tag.
 
 ```sh
 podman build --target build-tools .
-podman build --network=none --volume "$cache:/root/.cache/uv:Z" --tag "$tag" .
-podman run --rm --network=none "$tag" python -I -c 'import ghillie, femtologging'
+podman build --target rust-tools .
+GHILLIE_IMAGE_UV_CACHE="$cache" uv run --offline --locked pytest -q -m e2e tests/e2e/runtime_image.py
 ```
 
 Check the installed FemtoLogging direct URL metadata against the Git revision in

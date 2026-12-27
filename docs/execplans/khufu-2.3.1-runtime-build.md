@@ -5,7 +5,8 @@ This ExecPlan is a living document. Keep `Constraints`, `Tolerances`, `Risks`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan`
 current.
 
-Status: IN PROGRESS. Warm build verified. Full repository gates pending.
+Status: IN PROGRESS. Warm build verified. Repeat full gates after review
+repairs.
 
 Branch: `khufu-2.3.1-runtime-build`
 
@@ -80,8 +81,8 @@ net lines using `git diff --numstat`. Dockerfile and dependency configuration
 are configuration; tests and executable scripts are code; prose outside
 ExecPlans is documentation. Exclude all ExecPlan files from every size budget.
 
-- Files: stop above 6 changed non-ExecPlan files.
-- Code: stop above 180 net lines.
+- Files: stop above 8 changed non-ExecPlan files.
+- Code: stop above 290 net lines.
 - Configuration: stop above 150 net lines.
 - Documentation: stop above 100 net lines, excluding ExecPlans.
 - Dependencies: stop if a new runtime or development dependency is needed.
@@ -92,6 +93,11 @@ ExecPlans is documentation. Exclude all ExecPlan files from every size budget.
 - Iterations: stop after three focused build-repair rounds.
 - Ambiguity: stop if the VCS dependency cannot be materialized as a locked
   builder artefact without altering its accepted version/source.
+
+The lead approved the revised file and test budgets for PR 271. A separate
+operator test exercises the real image without assuming the ordinary suite has
+a prepared cache. Design corrections and targeted mutations account for the
+remaining increase. Configuration and prose budgets remain unchanged.
 
 ## Risks
 
@@ -117,6 +123,14 @@ ExecPlans is documentation. Exclude all ExecPlan files from every size budget.
 - [x] Fix locked dependency installation in the builder and clean runtime
   stage.
 - [x] Build and inspect the resulting rootless Podman image.
+
+- [x] Qualify `d87c539cf6be2fc90ef90c223dc119b73de15528` with fmt, check-fmt,
+  typecheck, lint, test (1,747 passed and 17 skipped with a precomputed
+  Hypothesis Unicode cache), markdownlint, nixie and helm-lint. GitHub run
+  52132005072 and CodeScene passed on that revision.
+- [x] Repair builder prerequisites and exercise both image controls.
+- [ ] Repeat repository gates and candidate qualification after review edits.
+- [ ] Obtain cold source build evidence under compiler admission.
 
 ## Surprises & discoveries
 
@@ -303,8 +317,7 @@ chart deployment, asyncpg qualification, and report-domain parity.
 Working directory: this Ghillie worktree. Confirm the full current base and the
 exact candidate/overlay before any build. Run focused tests red first, then the
 same tests green. Run the repository's relevant image contract and Dockerfile
-lint checks after implementation; full gates wait until the owner review
-approves this plan.
+lint checks after implementation. Repeat full gates before committing.
 
 ## Validation and acceptance
 
@@ -364,3 +377,44 @@ unresolved asyncpg limitation. Do not store credentials or unbounded logs.
 - 2026-12-27. Recorded the warm offline installation, installed candidate
   overlay and verified teardown. Keep full gates and cold-build evidence
   distinct from the successful warm probe.
+
+- 2026-12-27. Addressed PR 271 review on builder tools, environment guards,
+  operational verification and stale design examples. The earlier image
+  receipts apply only to the earlier recipe.
+
+## Review qualification
+
+FemtoLogging `691a73962df8f99308a82348d99c4f707c245e63` uses Maturin, edition
+2024, PyO3 0.28.0 and vendored OpenSSL. Pin the builder toolchain rather than
+following the checkout's moving stable channel. The new pin test failed on the
+old recipe. All 15 recipe cases then passed. Disabling only the PATH and
+working-directory assertions in an isolated copy failed exactly three
+regression cases and left 12 passing.
+
+The revised Dockerfile SHA-256 was
+`d66f06a0189c392e6ff28050b736ff39cc48c4d649e12fc18c383776a8e7fa29`. The
+rootless build reported Git 2.47.3 and Cargo 1.93.1, located executable rustc
+and loaded Perl FindBin. Disabling networking alone left uv trying to refresh
+stale metadata. Mounting `offline = true` at `/etc/uv/uv.toml` allowed the
+private managed wheel cache to serve the build. Follow the
+[operator procedure](../developers-guide.md#building-the-runtime-environment)
+to repeat it. The explicit test passed once with no skips.
+
+- Moving Git out of PATH before the builder probe failed with exit 127 and
+  produced no image.
+- Copying Git into the runtime produced image
+  `07f2a1570f3bc65a39b6c60ca23da7638cf2640cf6f1ea18fba0db8965172bb9`. The
+  installed probe exited 1 with `forbidden tool: git`.
+- The same probe passed on image
+  `44c047a51e3c636bc309f4d83056ad72dc7e7439a9eb830adadc4b712319fa85`, manifest
+  digest
+  `sha256:d2b653deb575d75b53b5a4c14f5a60973f85067891f66a0343431f233b9160ee`.
+  UID 1000, imports, locked Git revision and native extension digest matched
+  the earlier warm evidence. The default command served HTTP 200 on loopback
+  with the stub broker. A manual ten-second stop required a forced kill. The
+  operator test allows 25 seconds. Task containers and tags were removed by
+  verified identity without pruning shared layers.
+
+This exercise did not compile Rust inside Podman. Cold compilation requires an
+admitted build environment. The warm check proves neither a refreshed Khufu
+integration nor deployed report behaviour.

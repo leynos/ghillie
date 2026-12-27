@@ -3,14 +3,24 @@ FROM python:3.14-slim@sha256:6a27522252aef8432841f224d9baaa6e9fce07b07584154fa0b
 
 # The locked FemtoLogging source is a Git dependency with a native extension.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git build-essential \
+    && apt-get install -y --no-install-recommends \
+        git=1:2.47.3-0+deb13u1 build-essential=12.12 perl=5.40.1-6+deb13u1 \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv==0.13.2
 
+# The Git revision uses edition 2024 and vendored OpenSSL. Keep the toolchain
+# in the builder and override the checkout's floating stable channel.
+FROM docker.io/library/rust:1.93.1-slim-trixie@sha256:c0a38f5662afdb298898da1d70b909af4bda4e0acff2dc52aea6360a9b9c6956 AS rust-tools
+
 FROM build-tools AS build
+COPY --from=rust-tools /usr/local/cargo /usr/local/cargo
+COPY --from=rust-tools /usr/local/rustup /usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup \
+    RUSTUP_TOOLCHAIN=1.93.1 PATH="/usr/local/cargo/bin:$PATH"
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 COPY ghillie ./ghillie
+RUN git --version && cargo --version && test -x "$(rustup which rustc)" && perl -MFindBin -e 1
 RUN uv sync --locked --no-editable --no-dev
 
 FROM python:3.14-slim@sha256:6a27522252aef8432841f224d9baaa6e9fce07b07584154fa0b9a96603af7456

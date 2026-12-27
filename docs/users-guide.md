@@ -1323,7 +1323,11 @@ The build installs Ghillie and its locked runtime dependencies in a virtual
 environment while Git is available. The final Python 3.14 slim image runs as a
 non-root user and receives the installed environment without the build tools.
 
-For a rootless Podman build from the repository root, use a fresh local tag.
+A cold build compiles FemtoLogging in the builder. On hosts with managed
+compiler admission, use the
+[prepared wheel procedure](developers-guide.md#building-the-runtime-environment).
+Where native container builds are permitted, use a fresh rootless Podman tag
+from the repository root.
 
 ```bash
 podman build --tag localhost/ghillie:local .
