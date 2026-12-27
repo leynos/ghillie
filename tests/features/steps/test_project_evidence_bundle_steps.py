@@ -19,10 +19,11 @@ import asyncio
 import typing as typ
 from pathlib import Path
 
-from pytest_bdd import given, scenario, then, when
+import pytest
+from pytest_bdd import given, parsers, scenario, then, when
 
 from ghillie.catalogue.importer import CatalogueImporter
-from ghillie.evidence.models import ReportStatus
+from ghillie.evidence.models import ComponentRepositorySummary, ReportStatus
 from ghillie.evidence.project_service import ProjectEvidenceBundleService
 from tests.features.steps._project_evidence_context import (
     WILDSIDE_CATALOGUE,
@@ -33,6 +34,8 @@ from tests.features.steps._project_evidence_context import (
     get_component_with_summary,
     get_estate_id,
 )
+
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -136,34 +139,32 @@ def given_imported_catalogue(
     }
 
 
-@given('a repository report exists for "leynos/wildside"')
-def given_repo_report_exists(
+@given(parsers.parse('a {report_kind} report exists for "{target}"'))
+def given_additional_report(
     project_evidence_context: ProjectEvidenceContext,
+    report_kind: str,
+    target: str,
 ) -> None:
-    """Create a Silver Repository and Gold Report for leynos/wildside.
+    """Create the report requested by a project evidence scenario.
 
     Parameters
     ----------
     project_evidence_context
         Shared step context containing the session factory and estate ID.
+    report_kind
+        Repository or previous project report.
+    target
+        Repository slug or project key named by the scenario.
 
     """
-    create_repo_report(project_evidence_context)
-
-
-@given('a previous project report exists for "wildside"')
-def given_previous_project_report(
-    project_evidence_context: ProjectEvidenceContext,
-) -> None:
-    """Create a previous project-scope report for the Wildside project.
-
-    Parameters
-    ----------
-    project_evidence_context
-        Shared step context containing the session factory and estate ID.
-
-    """
-    create_previous_report(project_evidence_context)
+    match report_kind, target:
+        case "repository", "leynos/wildside":
+            create_repo_report(project_evidence_context)
+        case "previous project", "wildside":
+            create_previous_report(project_evidence_context)
+        case _:
+            message = f"unsupported project report step: {report_kind!r} for {target!r}"
+            raise ValueError(message)
 
 
 # When steps
@@ -189,6 +190,19 @@ def when_build_bundle(
 
 
 # Then steps
+
+
+def _core_summary(
+    project_evidence_context: ProjectEvidenceContext,
+) -> ComponentRepositorySummary:
+    """Return the Wildside core summary shared by its content assertions."""
+    bundle = project_evidence_context["bundle"]
+    core = get_component_with_summary(bundle, "wildside-core")
+    summary = core.repository_summary
+    assert summary is not None, (
+        "expected repository_summary to be present for wildside-core"
+    )
+    return summary
 
 
 @then("the bundle contains the project metadata")
@@ -272,28 +286,26 @@ def then_bundle_has_dependency_edges(
     )
 
 
+def _assert_core_summary_field(
+    project_evidence_context: ProjectEvidenceContext,
+    field: typ.Literal["summary", "status"],
+    expected: str | ReportStatus,
+) -> None:
+    """Check one named field of the Wildside core repository summary."""
+    summary = _core_summary(project_evidence_context)
+    actual = getattr(summary, field)
+    assert actual == expected, (
+        f"expected core repository {field} {expected!r}, got {actual!r}"
+    )
+
+
 @then('the component "wildside-core" has a repository summary')
 def then_core_has_summary(
     project_evidence_context: ProjectEvidenceContext,
 ) -> None:
-    """Assert wildside-core has a repository summary from its Gold report.
-
-    Parameters
-    ----------
-    project_evidence_context
-        Shared step context containing the built bundle.
-
-    """
-    bundle = project_evidence_context["bundle"]
-    core = get_component_with_summary(bundle, "wildside-core")
-    # type-narrow: get_component_with_summary ensures repository_summary is not None
-    summary = core.repository_summary
-    assert summary is not None, (
-        "expected repository_summary to be present for wildside-core"
-    )
-
-    assert summary.summary == "Good progress this week.", (
-        f"summary text mismatch: {summary.summary!r}"
+    """Check the narrative produced for the Wildside core report."""
+    _assert_core_summary_field(
+        project_evidence_context, "summary", "Good progress this week."
     )
 
 
@@ -301,24 +313,9 @@ def then_core_has_summary(
 def then_summary_status_on_track(
     project_evidence_context: ProjectEvidenceContext,
 ) -> None:
-    """Assert the repository summary status is ``on_track``.
-
-    Parameters
-    ----------
-    project_evidence_context
-        Shared step context containing the built bundle.
-
-    """
-    bundle = project_evidence_context["bundle"]
-    core = get_component_with_summary(bundle, "wildside-core")
-    # type-narrow: get_component_with_summary ensures repository_summary is not None
-    summary = core.repository_summary
-    assert summary is not None, (
-        "expected repository_summary to be present for wildside-core"
-    )
-
-    assert summary.status == ReportStatus.ON_TRACK, (
-        f"expected ON_TRACK, got {summary.status}"
+    """Check the status attached to the Wildside core report."""
+    _assert_core_summary_field(
+        project_evidence_context, "status", ReportStatus.ON_TRACK
     )
 
 

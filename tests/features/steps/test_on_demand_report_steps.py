@@ -33,6 +33,8 @@ from ghillie.silver import RawEventTransformer, Repository
 from ghillie.status import MockStatusModel
 from tests.helpers.event_builders import commit_envelope
 
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
+
 if typ.TYPE_CHECKING:
     from falcon.testing.client import Result
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker

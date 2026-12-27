@@ -6,6 +6,7 @@ import asyncio
 import datetime as dt
 import typing as typ
 
+import pytest
 from pytest_bdd import given, scenario, then, when
 
 from ghillie.bronze import RawEventWriter
@@ -20,6 +21,8 @@ from ghillie.reporting import (
 from ghillie.silver import RawEventTransformer, Repository
 from ghillie.status import MockStatusModel
 from tests.helpers.event_builders import commit_envelope
+
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -200,34 +203,25 @@ def given_repo_without_events(
     return context
 
 
+_REPORTING_DATE = dt.datetime(2024, 7, 14, tzinfo=dt.UTC)
+
+
 @when("I run the reporting service for the repository")
 def when_run_reporting_service(reporting_context: ReportingContext) -> None:
     """Run the reporting service for the repository."""
-
-    async def _run() -> Report | None:
-        """Run the reporting service for the repository as of 14 July 2024."""
-        service = reporting_context["service"]
-        repo_id = reporting_context["repo_id"]
-        now = dt.datetime(2024, 7, 14, tzinfo=dt.UTC)
-        return await service.run_for_repository(repo_id, as_of=now)
-
-    report = asyncio.run(_run())
-    reporting_context["report"] = report
+    service = reporting_context["service"]
+    reporting_context["report"] = asyncio.run(
+        service.run_for_repository(reporting_context["repo_id"], as_of=_REPORTING_DATE)
+    )
 
 
 @when("I compute the next reporting window as of July 14th")
 def when_compute_window(reporting_context: ReportingContext) -> None:
     """Compute the next reporting window."""
-
-    async def _run() -> ReportingWindow:
-        """Compute the next reporting window as of 14 July 2024."""
-        service = reporting_context["service"]
-        repo_id = reporting_context["repo_id"]
-        as_of = dt.datetime(2024, 7, 14, tzinfo=dt.UTC)
-        return await service.compute_next_window(repo_id, as_of=as_of)
-
-    window = asyncio.run(_run())
-    reporting_context["window"] = window
+    service = reporting_context["service"]
+    reporting_context["window"] = asyncio.run(
+        service.compute_next_window(reporting_context["repo_id"], as_of=_REPORTING_DATE)
+    )
 
 
 @then("a Gold report is created with the evidence bundle")

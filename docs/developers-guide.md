@@ -1221,10 +1221,19 @@ that the bridge accepts a reconnect before the worker chooses its backend. Each
 test gets a fresh engine and a rebuilt public schema so even committed changes
 stay isolated.
 
-Workers provision PGlite during collection, before the first test's timeout
-begins. Collection-only runs and selections without database fixtures do not
-start a server. Server startup and shutdown can exceed an individual test's
-timeout without hiding a slow schema reset or query inside that test.
+Declare the database dependency during collection so a worker starts PGlite
+before the first test's timeout begins. Pytest-bdd resolves step arguments at
+runtime. Add `pytestmark = pytest.mark.usefixtures("worker_pglite_url")` to
+scenario modules whose steps request `session_factory`. Without this hint, a
+dynamic fixture request still provisions the selected backend once, but startup
+time counts against that test. Collection-only runs and selections without
+database fixtures do not start a server.
+
+Keep backend selection in `tests/conftest.py`. The `tests.worker_database`
+module starts the listener, probes two fresh connections and creates unpooled
+engines so connections cannot cross event loops. The CI plugin
+`tests.slow_worker` delays the public `start_worker` function to test slow
+startup.
 
 ### Database backend selection
 
@@ -1246,8 +1255,18 @@ checks schema isolation on a shared server.
 ```bash
 export GHILLIE_TEST_DB=pglite
 uv run python -m pytest -q -p tests.slow_worker tests/unit/test_conftest_external_postgres.py -k slow_worker_start
-uv run pytest -q tests/unit/test_conftest_external_postgres.py -k worker_reuses_server
+uv run pytest -q tests/unit/test_conftest_external_postgres.py \
+    tests/unit/test_worker_schema_reset.py -k worker_reuses_server
 ```
+
+The generated reset test commits batches of rows, resets the schema and checks
+both the marker table and the rebuilt Silver table. The socket state machine
+exercises worker startup, reconnects, shutdown and cleanup. Phlump owns
+readiness retries below this boundary. Its regression forces an initial refusal
+followed by success in each transport because the original defect disabled
+every attempt after the first. The timeout and child-exit tests cover the other
+stopping conditions. Ghillie probes two fresh connections after startup and
+propagates either failure to the backend selector.
 
 Force SQLite for faster local iteration:
 
@@ -1255,9 +1274,11 @@ Force SQLite for faster local iteration:
 GHILLIE_TEST_DB=sqlite make test
 ```
 
-Point the suite at an existing Postgres when py-pglite cannot start, for
-example to run the overlapping-transaction tests in
-`tests/unit/test_registry_service_sync_concurrency.py`:
+Run the five overlapping-writer tests in
+`tests/unit/test_registry_service_sync_concurrency.py` against disposable
+external Postgres. The `overlapping-writers` CI job supplies a disposable
+PostgreSQL service because SQLite and PGlite serialize writers. CI also runs
+the separate adoption races on SQLite.
 
 ```bash
 GHILLIE_TEST_DB=postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/ghillie_test \

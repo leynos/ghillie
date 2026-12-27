@@ -6,6 +6,7 @@ import asyncio
 import datetime as dt
 import typing as typ
 
+import pytest
 from pytest_bdd import given, scenario, then, when
 from sqlalchemy import select
 
@@ -13,6 +14,8 @@ from ghillie.bronze import RawEventEnvelope, RawEventWriter
 from ghillie.common.slug import parse_repo_slug
 from ghillie.gold import Report, ReportCoverage, ReportProject, ReportScope
 from ghillie.silver import EventFact, RawEventTransformer, Repository
+
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker

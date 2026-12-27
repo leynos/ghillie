@@ -20,6 +20,8 @@ from ghillie.registry import RepositoryInfo, RepositoryRegistryService, SyncResu
 from ghillie.silver import init_silver_storage
 from ghillie.silver.storage import Repository
 
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
+
 
 def run_async[T](coro: typ.Coroutine[typ.Any, typ.Any, T]) -> T:
     """Run async coroutines in sync BDD step functions."""

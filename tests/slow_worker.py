@@ -1,27 +1,36 @@
-"""Inject a slow real PGlite start only in the dedicated CI probe."""
+"""Delay PGlite startup for the dedicated CI timeout probe.
+
+Only the CI step for test_conftest_external_postgres.py -k slow_worker_start
+loads this plugin with pytest -p tests.slow_worker. It injects a wrapper around
+tests.worker_database.start_worker that waits 1.5 seconds. Pytest removes the
+wrapper on configuration cleanup. The regular suite does not load this plugin.
+"""
 
 from __future__ import annotations
 
 import time
 import typing as typ
 
-import pytest
-
-from tests import conftest
+from tests import conftest, worker_database
 
 if typ.TYPE_CHECKING:
     import contextlib
 
+    import pytest
+
 
 def pytest_configure(config: pytest.Config) -> None:
     """Delay startup beyond the probe's timeout without delaying test setup."""
-    patch = pytest.MonkeyPatch()
-    config.add_cleanup(patch.undo)
-    original = conftest._start_worker
 
     def delayed_start(stack: contextlib.ExitStack) -> str:
         """Model a slow dependency install before probing the real server."""
         time.sleep(1.5)
-        return original(stack)
+        return worker_database.start_worker(stack)
 
-    patch.setattr(conftest, "_start_worker", delayed_start)
+    config.stash[conftest.WORKER_START] = delayed_start
+
+    def restore_start() -> None:
+        """Release the override before another pytest invocation."""
+        del config.stash[conftest.WORKER_START]
+
+    config.add_cleanup(restore_start)

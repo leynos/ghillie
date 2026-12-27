@@ -7,7 +7,8 @@ import dataclasses as dc
 import datetime as dt
 import typing as typ
 
-from pytest_bdd import given, scenario, then, when
+import pytest
+from pytest_bdd import given, parsers, scenario, then, when
 from sqlalchemy import select
 
 from ghillie.bronze import RawEventEnvelope, RawEventWriter
@@ -19,6 +20,8 @@ from ghillie.silver import (
     RawEventTransformer,
     Repository,
 )
+
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -282,6 +285,22 @@ class ExpectedEntityState:
     expected_labels: list[str]
 
 
+_EXPECTED_ENTITY_STATES = {
+    "pull requests": ExpectedEntityState(
+        PullRequest,
+        17,
+        "merged",
+        ["feature", "roadmap"],
+    ),
+    "issues": ExpectedEntityState(
+        Issue,
+        5,
+        "closed",
+        ["documentation"],
+    ),
+}
+
+
 def _assert_entity_with_state_and_labels(
     silver_context: SilverContext, expected: ExpectedEntityState
 ) -> None:
@@ -307,31 +326,28 @@ def _assert_entity_with_state_and_labels(
     asyncio.run(_assert())
 
 
-@then('the Silver pull requests table includes number 17 for "octo/reef"')
-def assert_pull_request_exists(silver_context: SilverContext) -> None:
-    """Verify the pull request row exists and is linked."""
-    _assert_entity_with_state_and_labels(
-        silver_context,
-        ExpectedEntityState(
-            PullRequest,
-            17,
-            "merged",
-            ["feature", "roadmap"],
-        ),
+@then(
+    parsers.parse(
+        'the Silver {entity_type} table includes number {entity_id:d} for "{repo_slug}"'
     )
-
-
-@then('the Silver issues table includes number 5 for "octo/reef"')
-def assert_issue_exists(silver_context: SilverContext) -> None:
-    """Verify the issue row exists and is linked."""
+)
+def assert_entity_exists(
+    silver_context: SilverContext,
+    entity_type: str,
+    entity_id: int,
+    repo_slug: str,
+) -> None:
+    """Verify the selected Silver entity exists and is linked."""
+    assert repo_slug == silver_context["repo_slug"], (
+        f"expected repository {silver_context['repo_slug']}"
+    )
+    expected = _EXPECTED_ENTITY_STATES[entity_type]
+    assert entity_id == expected.entity_id, (
+        f"expected {entity_type} number {expected.entity_id}"
+    )
     _assert_entity_with_state_and_labels(
         silver_context,
-        ExpectedEntityState(
-            Issue,
-            5,
-            "closed",
-            ["documentation"],
-        ),
+        expected,
     )
 
 
@@ -411,31 +427,27 @@ async def _snapshot_entities(session: AsyncSession) -> dict[str, list[tuple]]:
     }
 
 
-@then("the Silver entity counts do not increase")
-def assert_entity_counts_stable(silver_context: SilverContext) -> None:
-    """Ensure replay does not create extra rows."""
+@then(
+    parsers.re(
+        r"the Silver entity (?P<check>counts do not increase|"
+        r"state and metadata remain unchanged)"
+    )
+)
+def assert_entity_snapshot_stable(silver_context: SilverContext, check: str) -> None:
+    """Compare replayed entities with the selected pre-replay snapshot."""
+    if check == "counts do not increase":
+        snapshot_key = "counts_before_replay"
+        take_snapshot = _snapshot_counts
+    else:
+        snapshot_key = "snapshots_before_replay"
+        take_snapshot = _snapshot_entities
 
     async def _assert() -> None:
-        """Assert the entity counts match the snapshot taken before replay."""
+        """Assert the chosen entity snapshot matches the pre-replay state."""
         async with silver_context["session_factory"]() as session:
-            counts_after = await _snapshot_counts(session)
-        assert counts_after == silver_context["counts_before_replay"], (
-            "counts should remain unchanged after replay"
-        )
-
-    asyncio.run(_assert())
-
-
-@then("the Silver entity state and metadata remain unchanged")
-def assert_entity_state_stable(silver_context: SilverContext) -> None:
-    """Ensure replay leaves entity state unchanged."""
-
-    async def _assert() -> None:
-        """Assert the entity snapshots match those taken before replay."""
-        async with silver_context["session_factory"]() as session:
-            snapshots_after = await _snapshot_entities(session)
-        assert snapshots_after == silver_context["snapshots_before_replay"], (
-            "snapshots should remain unchanged after replay"
+            snapshot_after = await take_snapshot(session)
+        assert snapshot_after == silver_context[snapshot_key], (
+            f"{check} must match the pre-replay snapshot"
         )
 
     asyncio.run(_assert())

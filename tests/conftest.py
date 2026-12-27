@@ -1,17 +1,27 @@
-"""Shared fixtures for unit and feature tests."""
+"""Provide isolated database sessions to unit and feature tests.
+
+During collection each xdist worker starts one private PGlite Unix listener.
+The session_factory fixture resets its schema before each test. Set
+GHILLIE_TEST_DB to pglite to propagate startup errors, sqlite to skip startup,
+or a disposable Postgres URL to run serially. Automatic selection falls back
+to SQLite on startup failure.
+
+The tests/slow_worker.py plugin injects a delayed starter through WORKER_START.
+Tests in tests/unit/test_conftest_external_postgres.py exercise the selection,
+lifecycle, and reset contracts.
+"""
 
 from __future__ import annotations
 
-import asyncio
+import collections.abc as cabc
 import contextlib
+import importlib.util
 import os
-import tempfile
 import typing as typ
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import URL, event, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -25,18 +35,15 @@ from ghillie.catalogue import init_catalogue_storage
 from ghillie.gold import init_gold_storage
 from ghillie.logging import get_logger, log_warning
 from ghillie.silver import init_silver_storage
+from tests import worker_database
+
+_PGLITE_AVAILABLE = importlib.util.find_spec("py_pglite") is not None
 
 if typ.TYPE_CHECKING:
-    from sqlalchemy.engine import AdaptedConnection
-
-try:
-    from py_pglite import PGliteConfig, PGliteManager
-
-    _PGLITE_AVAILABLE = True
-except ImportError:  # pragma: no cover - optional dependency
-    _PGLITE_AVAILABLE = False
+    from pathlib import Path
 
 logger = get_logger(__name__)
+WORKER_START = pytest.StashKey[cabc.Callable[[contextlib.ExitStack], str]]()
 _WORKER_PGLITE_URL: pytest.StashKey[str | None] = pytest.StashKey()
 
 
@@ -109,7 +116,8 @@ def _provision_worker(config: pytest.Config) -> str | None:
 
     try:
         with contextlib.ExitStack() as stack:
-            url = _start_worker(stack)
+            start = config.stash.get(WORKER_START, worker_database.start_worker)
+            url = start(stack)
             config.add_cleanup(stack.pop_all().close)
     except Exception as exc:
         # Only initial availability may trigger fallback. A failed reset
@@ -123,33 +131,18 @@ def _provision_worker(config: pytest.Config) -> str | None:
     return url
 
 
-def _start_worker(stack: contextlib.ExitStack) -> str:
-    """Probe a private server before transferring ownership to pytest."""
-    tmp_path = Path(
-        stack.enter_context(tempfile.TemporaryDirectory(prefix="worker-db-"))
-    )
-    # Each private directory owns its listener even if workers start together.
-    # A free TCP port could be claimed by a peer before Node binds it.
-    pglite_config = PGliteConfig(
-        socket_path=str(tmp_path / ".s.PGSQL.5432"),
-        work_dir=tmp_path / "pglite",
-    )
-    url = URL.create(
-        "postgresql+asyncpg",
-        username="postgres",
-        password="postgres",  # noqa: S106 - fixed credentials for the private test socket
-        database="postgres",
-        query={"host": str(tmp_path)},
-    ).render_as_string(hide_password=False)
-    stack.enter_context(PGliteManager(pglite_config))
-    asyncio.run(asyncio.wait_for(_probe_worker(url), timeout=5))
-    return url
+@pytest.fixture(scope="session")
+def external_postgres_url() -> str | None:
+    """Expose the configured external database for tests needing MVCC."""
+    return _external_postgres_url()
 
 
 @pytest.fixture(scope="session")
 def worker_pglite_url(pytestconfig: pytest.Config) -> str | None:
     """Share a provisioned server per worker while test pools stay local."""
-    return pytestconfig.stash.get(_WORKER_PGLITE_URL, None)
+    if _WORKER_PGLITE_URL not in pytestconfig.stash:
+        pytestconfig.stash[_WORKER_PGLITE_URL] = _provision_worker(pytestconfig)
+    return pytestconfig.stash[_WORKER_PGLITE_URL]
 
 
 async def _init_all_storage(engine: AsyncEngine) -> None:
@@ -171,46 +164,15 @@ async def _setup_external_postgres(url: str) -> AsyncEngine:
     """
     if os.getenv("PYTEST_XDIST_WORKER") is not None:
         raise ExternalPostgresUnderXdistError
-    return await _reset_postgres(url)
+    return await _reset_postgres(create_async_engine(url, poolclass=NullPool))
 
 
-def _close_local_socket(connection: AdaptedConnection, _record: object) -> None:
-    """Close local sockets without waiting for the bridge to disconnect."""
-    connection.driver_connection.terminate()
+async def _reset_postgres(engine: AsyncEngine) -> AsyncEngine:
+    """Rebuild the public schema on a caller-selected engine.
 
-
-def _local_engine(url: str, *, pooled: bool = False) -> AsyncEngine:
-    """Terminate bridge sockets promptly when closing a local pool."""
-    # The private bridge cannot negotiate TLS. External URLs keep their defaults.
-    engine = create_async_engine(
-        url, poolclass=None if pooled else NullPool, connect_args={"ssl": False}
-    )
-    event.listen(engine.sync_engine, "close", _close_local_socket)
-    return engine
-
-
-async def _probe_worker(url: str) -> None:
-    """Detect bridges that omit server_version on the second connection."""
-    for _ in range(2):
-        engine = _local_engine(url)
-        try:
-            async with engine.connect() as connection:
-                await connection.execute(text("SELECT 1"))
-        finally:
-            await engine.dispose()
-
-
-async def _reset_postgres(
-    url: str, *, local: bool = False, pooled: bool = False
-) -> AsyncEngine:
-    """Rebuild the public schema in a database exclusive to this worker."""
-    # Synchronous tests use separate asyncio.run calls for seed and read.
-    # An asyncpg connection must never cross those event loops.
-    engine = (
-        _local_engine(url, pooled=pooled)
-        if local
-        else create_async_engine(url, poolclass=NullPool)
-    )
+    The caller chooses local socket or external PostgreSQL connections. Local
+    engines use unpooled connections so they cannot cross event loops.
+    """
     try:
         async with engine.begin() as connection:
             await connection.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
@@ -237,18 +199,13 @@ async def _setup_sqlite(tmp_path: Path) -> AsyncEngine:
 async def session_factory(
     tmp_path: Path,
     worker_pglite_url: str | None,
-    request: pytest.FixtureRequest,
 ) -> typ.AsyncIterator[async_sessionmaker[AsyncSession]]:
     """Yield a fresh async session factory for the configured test database."""
     external_url = _external_postgres_url()
     if external_url is not None:
         engine = await _setup_external_postgres(external_url)
     elif worker_pglite_url is not None:
-        engine = await _reset_postgres(
-            worker_pglite_url,
-            local=True,
-            pooled=pytest_asyncio.is_async_test(request.node),
-        )
+        engine = await _reset_postgres(worker_database.local_engine(worker_pglite_url))
     else:
         engine = await _setup_sqlite(tmp_path)
 

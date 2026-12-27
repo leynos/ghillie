@@ -24,6 +24,8 @@ from ghillie.bronze import (
 )
 from ghillie.silver import EventFact, RawEventTransformer
 
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
+
 EVENT_TYPE = "github.push"
 SOURCE_SYSTEM = "github"
 SOURCE_EVENT_ID = "evt-123"

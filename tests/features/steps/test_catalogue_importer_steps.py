@@ -18,6 +18,8 @@ from ghillie.catalogue import (
     init_catalogue_storage,
 )
 
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
+
 COMMIT_SHA = "abc123"
 EXPECTED_PROJECTS = 2
 EXPECTED_COMPONENTS = 7

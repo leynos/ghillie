@@ -33,6 +33,8 @@ from ghillie.registry.service import RepositoryRegistryService
 from ghillie.storage_bootstrap import init_all_storage
 from tests.helpers.runner_transport import RunnerTransport
 
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WILDSIDE_CATALOGUE = "examples/wildside-catalogue.yaml"
 
