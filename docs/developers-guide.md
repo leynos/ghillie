@@ -1224,10 +1224,11 @@ stay isolated.
 Declare the database dependency during collection so a worker starts PGlite
 before the first test's timeout begins. Pytest-bdd resolves step arguments at
 runtime. Add `pytestmark = pytest.mark.usefixtures("worker_pglite_url")` to
-scenario modules whose steps request `session_factory`. Without this hint, a
-dynamic fixture request still provisions the selected backend once, but startup
-time counts against that test. Collection-only runs and selections without
-database fixtures do not start a server.
+scenario modules whose steps request the shared `session_factory` fixture.
+Leave it off scenarios that create their own SQLite engine. Without this hint,
+a dynamic fixture request still provisions the selected backend once, but
+startup time counts against that test. Collection-only runs and selections
+without database fixtures do not start a server.
 
 Keep backend selection in `tests/conftest.py`. The `tests.worker_database`
 module starts the listener, probes two fresh connections and creates unpooled

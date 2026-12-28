@@ -32,8 +32,6 @@ from tests.unit.github_ingestion_test_helpers import (
     FakeGitHubClient,
 )
 
-pytestmark = pytest.mark.usefixtures("worker_pglite_url")
-
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
