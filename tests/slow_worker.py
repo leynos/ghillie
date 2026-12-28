@@ -2,7 +2,7 @@
 
 Only the CI step for test_conftest_external_postgres.py -k slow_worker_start
 loads this plugin with pytest -p tests.slow_worker. It injects a wrapper around
-tests.worker_database.start_worker that waits 1.5 seconds. Pytest removes the
+tests.conftest.start_configured_worker that waits 1.5 seconds. Pytest removes the
 wrapper on configuration cleanup. The regular suite does not load this plugin.
 """
 
@@ -25,7 +25,7 @@ def pytest_configure(config: pytest.Config) -> None:
     def delayed_start(stack: contextlib.ExitStack) -> worker_database.Worker:
         """Model a slow dependency install before probing the real server."""
         time.sleep(1.5)
-        return worker_database.start_worker(stack)
+        return conftest.start_configured_worker(stack)
 
     config.stash[conftest.WORKER_START] = delayed_start
 

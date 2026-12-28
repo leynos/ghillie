@@ -100,11 +100,22 @@ def pytest_collection_modifyitems(
         config, "workerinput"
     ):
         return
-    if not any(
-        "worker_pglite_url" in getattr(item, "fixturenames", ()) for item in items
-    ):
+    if not any("worker_pglite" in getattr(item, "fixturenames", ()) for item in items):
         return
     config.stash[_WORKER_PGLITE_URL] = _provision_worker(config)
+
+
+def start_configured_worker(
+    stack: contextlib.ExitStack,
+    *,
+    recycle_after: int = worker_database.DEFAULT_RECYCLE_AFTER,
+) -> worker_database.Worker:
+    """Apply the test environment's dependency policy to each private worker."""
+    return worker_database.start_worker(
+        stack,
+        recycle_after=recycle_after,
+        dependency_offline=os.getenv("GHILLIE_PGLITE_OFFLINE") == "1",
+    )
 
 
 def _provision_worker(config: pytest.Config) -> worker_database.Worker | None:
@@ -118,7 +129,7 @@ def _provision_worker(config: pytest.Config) -> worker_database.Worker | None:
 
     try:
         with contextlib.ExitStack() as stack:
-            start = config.stash.get(WORKER_START, worker_database.start_worker)
+            start = config.stash.get(WORKER_START, start_configured_worker)
             worker = start(stack)
             config.add_cleanup(stack.pop_all().close)
     except Exception as exc:
@@ -140,12 +151,17 @@ def external_postgres_url() -> str | None:
 
 
 @pytest.fixture(scope="session")
-def worker_pglite_url(pytestconfig: pytest.Config) -> str | None:
+def worker_pglite(pytestconfig: pytest.Config) -> worker_database.Worker | None:
     """Share a provisioned server per worker while test pools stay local."""
     if _WORKER_PGLITE_URL not in pytestconfig.stash:
         pytestconfig.stash[_WORKER_PGLITE_URL] = _provision_worker(pytestconfig)
-    worker = pytestconfig.stash[_WORKER_PGLITE_URL]
-    return worker.url if worker else None
+    return pytestconfig.stash[_WORKER_PGLITE_URL]
+
+
+@pytest.fixture(scope="session")
+def worker_pglite_url(worker_pglite: worker_database.Worker | None) -> str | None:
+    """Expose the stable socket URL to consumers that only need a connection."""
+    return worker_pglite.url if worker_pglite else None
 
 
 async def _init_all_storage(engine: AsyncEngine) -> None:
@@ -198,26 +214,31 @@ async def _setup_sqlite(tmp_path: Path) -> AsyncEngine:
     return engine
 
 
-@pytest_asyncio.fixture
-async def session_factory(
+@contextlib.asynccontextmanager
+async def session_scope(
     tmp_path: Path,
-    worker_pglite_url: str | None,
-    pytestconfig: pytest.Config,
+    worker: worker_database.Worker | None,
 ) -> typ.AsyncIterator[async_sessionmaker[AsyncSession]]:
     """Yield a fresh async session factory for the configured test database."""
     async with contextlib.AsyncExitStack() as stack:
         external_url = _external_postgres_url()
         if external_url is not None:
             engine = await _setup_external_postgres(external_url)
-        elif worker_pglite_url is not None:
-            worker = pytestconfig.stash[_WORKER_PGLITE_URL]
-            assert worker is not None, "a local URL requires a live Phlump owner"
+        elif worker is not None:
             await stack.enter_async_context(worker.database.lease())
-            engine = await _reset_postgres(
-                worker_database.local_engine(worker_pglite_url)
-            )
+            engine = await _reset_postgres(worker_database.local_engine(worker.url))
         else:
             engine = await _setup_sqlite(tmp_path)
 
         stack.push_async_callback(engine.dispose)
         yield async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest_asyncio.fixture
+async def session_factory(
+    tmp_path: Path,
+    worker_pglite: worker_database.Worker | None,
+) -> typ.AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Hold the selected worker's lease through session engine disposal."""
+    async with session_scope(tmp_path, worker_pglite) as factory:
+        yield factory

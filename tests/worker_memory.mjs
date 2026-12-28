@@ -1,6 +1,9 @@
-// Preload only for local qualification. Keep one JSON record per sample so
-// parallel workers can share the trace without sharing a database.
-const fs = require("node:fs");
+/**
+ * @file Sample bridge memory and lifetime during local qualification.
+ * Set WORKER_TRACE to a shared JSON Lines file and preload this module
+ * with node --import before starting the PGlite manager.
+ */
+import fs from "node:fs";
 
 if (process.env.WORKER_TRACE && process.argv[1]?.endsWith("pglite_manager.js")) {
   function sample(event) {

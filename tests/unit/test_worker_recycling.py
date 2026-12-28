@@ -8,19 +8,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 import os
 import typing as typ
+from unittest import mock
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests import conftest, worker_database
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
-
-    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 
 async def _round_trip(engine: AsyncEngine, size: int) -> None:
@@ -50,23 +51,38 @@ async def _exercise(worker: worker_database.Worker, size: int) -> int:
         return endpoint.pid
 
 
-@pytest.mark.skipif(
-    os.getenv("GHILLIE_TEST_DB") != "pglite", reason="strict bridge tier"
+# Bound the real process launches while retaining the large-payload regression.
+@pytest.mark.timeout(120)
+@settings(max_examples=3, deadline=None)
+@example(recycle_after=2, sizes=[16_384, 200_000, 200_000])
+@given(
+    recycle_after=st.integers(1, 3),
+    sizes=st.lists(st.integers(1, 200_000), min_size=1, max_size=4),
 )
 def test_worker_url_survives_recycling_across_loops(
-    worker_pglite_url: str | None,
+    worker_pglite_url: str | None, recycle_after: int, sizes: list[int]
 ) -> None:
-    """A short-lived peer must preserve the original session listener."""
-    assert worker_pglite_url is not None, "strict workers must have a URL"
+    """Each setup consumes one lease, regardless of its bound parameter size."""
+    if worker_pglite_url is None:
+        pytest.skip("this test needs an isolated PGlite listener")
     with contextlib.ExitStack() as stack:
-        worker = worker_database.start_worker(stack, recycle_after=2)
-        first, second, third = [
-            asyncio.run(_exercise(worker, size)) for size in (16_384, 200_000, 200_000)
-        ]
-        assert first == second, "the first two setups share one generation"
-        assert third != second, "the next setup must replace the exhausted child"
-        assert worker.database.recycles == 1, "only one replacement was scheduled"
-        assert worker.database.crashes == 0, "no unplanned restart is acceptable"
+        worker = conftest.start_configured_worker(stack, recycle_after=recycle_after)
+        initial = worker.database.endpoint
+        assert initial is not None, "the worker must be primed"
+        previous_pid = initial.pid
+        for index, size in enumerate(sizes):
+            pid = asyncio.run(_exercise(worker, size))
+            expected = index // recycle_after
+            changed = index > 0 and index % recycle_after == 0
+            assert (pid != previous_pid) == changed, "unexpected process turnover"
+            current = worker.database.endpoint
+            assert current is not None, "the listener must remain available"
+            assert current.generation == initial.generation + expected, (
+                "only exhausted generations should change"
+            )
+            assert worker.database.recycles == expected, "incorrect recycle count"
+            assert worker.database.crashes == 0, "no unplanned restart is acceptable"
+            previous_pid = pid
     asyncio.run(worker_database.probe_worker(worker_pglite_url))
 
 
@@ -85,9 +101,40 @@ async def _marker(url: str, value: str | None = None) -> str:
         await engine.dispose()
 
 
-async def _through_fixture(
-    worker: worker_database.Worker, config: pytest.Config, directory: Path
-) -> int:
+@pytest.mark.asyncio
+async def test_session_scope_leases_explicit_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the supplied owner leased until its engine has been disposed."""
+    engine = mock.Mock(spec=AsyncEngine)
+    events: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def lease() -> typ.AsyncIterator[None]:
+        """Record entry and verify disposal before releasing the owner."""
+        events.append("acquired")
+        yield
+        engine.dispose.assert_awaited_once_with()
+        events.append("released")
+
+    owner = mock.Mock(lease=lease)
+    worker = worker_database.Worker(url="private", database=owner)
+    local_engine = mock.Mock(return_value=engine)
+    monkeypatch.setenv("GHILLIE_TEST_DB", "pglite")
+    monkeypatch.setattr(worker_database, "local_engine", local_engine)
+    monkeypatch.setattr(
+        conftest, "_reset_postgres", mock.AsyncMock(return_value=engine)
+    )
+
+    async with conftest.session_scope(tmp_path, worker):
+        assert events == ["acquired"], "session must use its supplied owner"
+        local_engine.assert_called_once_with(worker.url)
+        engine.dispose.assert_not_awaited()
+
+    assert events == ["acquired", "released"], "owner must be released once"
+
+
+async def _through_fixture(worker: worker_database.Worker, directory: Path) -> int:
     """Drive one real fixture lifetime and verify disposal under the lease."""
     disposed = []
 
@@ -97,15 +144,7 @@ async def _through_fixture(
             worker.database.close()
         disposed.append(True)
 
-    fixture = inspect.unwrap(
-        typ.cast("typ.Callable[..., object]", conftest.session_factory)
-    )
-    generator = typ.cast(
-        "typ.AsyncGenerator[async_sessionmaker[AsyncSession]]",
-        fixture(directory, worker.url, config),
-    )
-    async with contextlib.aclosing(generator):
-        factory = await anext(generator)
+    async with conftest.session_scope(directory, worker) as factory:
         engine = factory.kw["bind"]
         event.listen(engine.sync_engine, "engine_disposed", observe_disposal)
         endpoint = worker.database.endpoint
@@ -124,19 +163,14 @@ async def _through_fixture(
     os.getenv("GHILLIE_TEST_DB") != "pglite", reason="strict bridge tier"
 )
 def test_worker_reuses_server_until_fixture_disposal(
-    worker_pglite_url: str | None, pytestconfig: pytest.Config, tmp_path: Path
+    worker_pglite_url: str | None, tmp_path: Path
 ) -> None:
     """Cross a one-use boundary while an independent worker retains its data."""
     assert worker_pglite_url is not None, "strict workers must have a URL"
-    key = conftest._WORKER_PGLITE_URL
-    survivor = pytestconfig.stash[key]
-    assert survivor is not None, "collection must provision the session worker"
     with contextlib.ExitStack() as stack:
-        peer = worker_database.start_worker(stack, recycle_after=1)
-        pytestconfig.stash[key] = peer
-        stack.callback(pytestconfig.stash.__setitem__, key, survivor)
-        first = asyncio.run(_through_fixture(peer, pytestconfig, tmp_path))
-        second = asyncio.run(_through_fixture(peer, pytestconfig, tmp_path))
+        peer = conftest.start_configured_worker(stack, recycle_after=1)
+        first = asyncio.run(_through_fixture(peer, tmp_path))
+        second = asyncio.run(_through_fixture(peer, tmp_path))
         assert first != second, "the second fixture must select a replacement"
         assert asyncio.run(_marker(worker_pglite_url, "original")) == "original", (
             "missing original"
@@ -154,7 +188,7 @@ if __name__ == "__main__":
     # Run a full recycle horizon separately from the bounded pytest cases.
     # Always construct a private worker, even when a database URL is exported.
     with contextlib.ExitStack() as resources:
-        owner = worker_database.start_worker(resources)
+        owner = conftest.start_configured_worker(resources)
         children = [
             asyncio.run(_exercise(owner, 200_000 if index % 100 == 0 else 16_384))
             for index in range(401)

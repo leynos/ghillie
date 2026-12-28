@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import os
 import tempfile
 import typing as typ
 from functools import partial
@@ -26,6 +25,9 @@ if typ.TYPE_CHECKING:
     from py_pglite import PGliteConfig, PGliteManager
     from py_pglite.worker import Endpoint, WorkerDatabase
     from sqlalchemy.engine import AdaptedConnection
+
+
+DEFAULT_RECYCLE_AFTER = 400
 
 
 def close_local_socket(connection: AdaptedConnection, _record: object) -> None:
@@ -83,25 +85,33 @@ def _url(directory: Path) -> str:
     ).render_as_string(hide_password=False)
 
 
+@dataclasses.dataclass(frozen=True)
+class WorkerBridge:
+    """Pair a substitute listener factory with its matching readiness probe."""
+
+    manager_factory: cabc.Callable[[PGliteConfig], PGliteManager]
+    probe: cabc.Callable[[str], cabc.Awaitable[None]]
+
+
 def start_worker(
     stack: contextlib.ExitStack,
     *,
-    manager_factory: cabc.Callable[[PGliteConfig], PGliteManager] | None = None,
-    probe: cabc.Callable[[str], cabc.Awaitable[None]] | None = None,
-    recycle_after: int = 400,
+    bridge: WorkerBridge | None = None,
+    recycle_after: int = DEFAULT_RECYCLE_AFTER,
+    dependency_offline: bool = False,
 ) -> Worker:
     """Prime one Phlump owner and preserve the session-scoped URL contract."""
     from py_pglite import PGliteConfig, PGliteManager
     from py_pglite.worker import WorkerDatabase
 
+    if bridge is None:
+        bridge = WorkerBridge(PGliteManager, probe_worker)
     directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="gh-")))
     current = directory / "current"
 
     async def ready(endpoint: Endpoint) -> None:
         """Publish a generation only after two fresh connections succeed."""
-        await asyncio.wait_for(
-            (probe or probe_worker)(_url(endpoint.directory)), timeout=5
-        )
+        await asyncio.wait_for(bridge.probe(_url(endpoint.directory)), timeout=5)
         # Existing session-scoped URL consumers must see the new socket.
         pending = directory / "pending"
         pending.symlink_to(endpoint.directory, target_is_directory=True)
@@ -109,10 +119,8 @@ def start_worker(
 
     database = WorkerDatabase(
         probe=ready,
-        manager_factory=manager_factory or PGliteManager,
-        config_factory=partial(
-            PGliteConfig, dependency_offline=os.getenv("GHILLIE_PGLITE_OFFLINE") == "1"
-        ),
+        manager_factory=bridge.manager_factory,
+        config_factory=partial(PGliteConfig, dependency_offline=dependency_offline),
         recycle_after=recycle_after,
     )
     stack.callback(database.close)
