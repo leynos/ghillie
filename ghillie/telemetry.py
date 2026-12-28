@@ -13,6 +13,10 @@ import typing as typ
 
 from opentelemetry import metrics, trace
 
+from ghillie.logging import get_logger, log_warning
+
+logger = get_logger(__name__)
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -93,11 +97,16 @@ def instruments() -> Instruments:
         traces = TracerProvider(resource=resource)
         traces.add_span_processor(span_processor)
         return Instruments(meters.get_meter("ghillie"), traces.get_tracer("ghillie"))
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
         # Export is optional. SDK and exporter constructors can reject an
         # environment value. Close any workers started before a later failure.
         # Neither problem may stop persistence or the D21 terminal log.
         _shutdown_started(traces, meters, span_processor, metric_reader)
+        log_warning(
+            logger,
+            "OTLP setup failed (%s). Telemetry export disabled.",
+            type(error).__name__,
+        )
         return _noop_instruments()
 
 
@@ -119,3 +128,20 @@ def span(name: str) -> cabc.Iterator[None]:
         except BaseException:
             current.set_status(trace.StatusCode.ERROR)
             raise
+
+
+def transitions(totals: dict[str, int], mode: str) -> None:
+    """Emit repository totals after the registry transaction succeeds."""
+    counter = instruments().repositories
+    for transition, total in totals.items():
+        counter.add(total, {"transition": transition, "dry_run": mode})
+
+
+class OtlpSink:
+    """Adapt terminal measurements, transitions and spans to the OTLP SDK."""
+
+    __slots__ = ()
+
+    observe = staticmethod(observe)
+    transitions = staticmethod(transitions)
+    span = staticmethod(span)

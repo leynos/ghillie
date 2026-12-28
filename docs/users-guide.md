@@ -1189,6 +1189,7 @@ Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the base address of an OpenTelemetry
 Protocol (OTLP) HTTP collector before starting the API or a sync worker. For a
 collector running on the same host, an example configuration is
 
+<!-- tested-example: otlp-http -->
 ```bash
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 export OTEL_SERVICE_NAME=ghillie
@@ -1197,8 +1198,9 @@ export OTEL_SERVICE_NAME=ghillie
 The SDK sends protobuf data to `/v1/metrics` and `/v1/traces`. Leave the
 endpoint unset or set `OTEL_SDK_DISABLED=true` to disable export. Restart the
 process after changing configuration. If the configured SDK cannot start (for
-example, an invalid export interval), Ghillie continues with no-op instruments;
-the import or sync still runs and its structured terminal log remains available.
+example, an invalid export interval), Ghillie logs one warning with the error
+type and uses no-op instruments. The import or sync still runs and its
+structured terminal log remains available.
 
 For each of `ghillie.estate.http`, `ghillie.estate.mutation` and
 `ghillie.registry.sync`, query the `.count` counter and the `.duration`

@@ -28,9 +28,9 @@ import enum
 import time
 import typing as typ
 
-from ghillie import telemetry
 from ghillie.estate.models import DecodeTiming
 from ghillie.logging import get_logger, log_info
+from ghillie.signals import sink
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -224,7 +224,7 @@ class MutationRecorder:
 
         """
         elapsed = self._elapsed_ms(record.started)
-        telemetry.observe(
+        sink.get().observe(
             "estate.mutation",
             elapsed / 1000,
             {"operation": record.operation, "outcome": outcome},
@@ -266,7 +266,7 @@ class MutationRecorder:
 
         """
         elapsed = self._elapsed_ms(record.started)
-        telemetry.observe(
+        sink.get().observe(
             "estate.mutation",
             elapsed / 1000,
             {"operation": "estate.set-ingestion", "outcome": outcome},

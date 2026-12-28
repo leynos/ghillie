@@ -26,7 +26,6 @@ from sqlalchemy.exc import (
     SQLAlchemyError,
 )
 
-from ghillie import telemetry
 from ghillie.catalogue import queries
 from ghillie.estate.errors import (
     EstateConflictError,
@@ -39,6 +38,7 @@ from ghillie.registry.errors import ESTATE_NOT_FOUND_REASON, RegistrySyncError
 from ghillie.registry.errors import (
     RepositoryNotFoundError as RegistryRepositoryNotFoundError,
 )
+from ghillie.signals import sink
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -89,7 +89,7 @@ async def _translate[ResultT](
 
     """
     try:
-        with telemetry.span(span_name):
+        with sink.get().span(span_name):
             return await operation
     except Exception as exc:
         translated = translator(exc)

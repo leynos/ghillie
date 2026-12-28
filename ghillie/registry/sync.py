@@ -34,7 +34,6 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
-from ghillie import telemetry
 from ghillie.catalogue.storage import (
     ComponentRecord,
     Estate,
@@ -66,6 +65,7 @@ from ghillie.registry.storage import (
     insert_ignoring_duplicates,
     insert_plainly,
 )
+from ghillie.signals import sink
 from ghillie.silver.storage import Repository
 
 if typ.TYPE_CHECKING:
@@ -101,7 +101,9 @@ class SyncOptions:
 def _record_totals(result: SyncResult, elapsed: float, *, dry_run: bool) -> None:
     """Count only settled changes and keep projections distinct from writes."""
     mode = str(dry_run).lower()
-    telemetry.observe("registry.sync", elapsed, {"outcome": "success", "dry_run": mode})
+    sink.get().observe(
+        "registry.sync", elapsed, {"outcome": "success", "dry_run": mode}
+    )
     totals = {
         "created": result.repositories_created,
         "updated": result.repositories_updated,
@@ -109,9 +111,7 @@ def _record_totals(result: SyncResult, elapsed: float, *, dry_run: bool) -> None
         "conflicted": len(result.repositories_conflicted),
         "left_disabled": result.repositories_left_disabled_count,
     }
-    counter = telemetry.instruments().repositories
-    for transition, total in totals.items():
-        counter.add(total, {"transition": transition, "dry_run": mode})
+    sink.get().transitions(totals, mode)
 
 
 def _record_failed_sync(
@@ -129,7 +129,7 @@ def _record_failed_sync(
         reason = "Sync cancelled"
     else:
         reason = "Unexpected sync failure"
-    telemetry.observe(
+    sink.get().observe(
         "registry.sync", elapsed, {"outcome": outcome, "dry_run": str(dry_run).lower()}
     )
     log_sync_failed(
@@ -173,7 +173,7 @@ async def sync_from_catalogue(
     resolved = SyncOptions() if options is None else options
     started = time.perf_counter()
     try:
-        with telemetry.span("registry.catalogue"):
+        with sink.get().span("registry.catalogue"):
             catalogue_repos, estate_id = await _load_catalogue_repositories_or_raise(
                 catalogue_session_factory,
                 estate_key,
@@ -183,7 +183,7 @@ async def sync_from_catalogue(
             estate_id=estate_id,
             catalogue_repos=catalogue_repos,
         )
-        with telemetry.span("registry.silver"):
+        with sink.get().span("registry.silver"):
             result = await _sync_catalogue_repositories_or_raise(
                 silver_session_factory,
                 plan,

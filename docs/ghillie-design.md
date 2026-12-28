@@ -1030,8 +1030,11 @@ The HTTP timer starts before authentication. Mutation timers measure the
 service operation, or decoding time for a rejected upload. Fixed-name spans
 cover YAML decoding, all six estate persistence operations and the catalogue
 and Silver phases of registry sync. Error spans carry an error status without
-exception events or descriptions, because driver exceptions may contain SQL.
-The SDK adapter in `ghillie/telemetry.py` owns export and measurement units.
+exception events or descriptions, because driver exceptions may contain SQL. A
+task-local `SignalSink` in `ghillie/signals.py` separates observation from
+storage, registry and HTTP work. The default SDK adapter in
+`ghillie/telemetry.py` owns export and measurement units. It reports a failed
+initialization once with the error type and omits configuration values.
 
 #### Catalogue-import request value
 

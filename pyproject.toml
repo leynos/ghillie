@@ -343,6 +343,7 @@ prefixes = [
     "ghillie.gold.storage",
     "ghillie.reporting.filesystem_sink",
     "ghillie.silver.storage",
+    "ghillie.telemetry",
     "ghillie.status.mock",
     "ghillie.status.openai_client",
 ]
@@ -377,7 +378,7 @@ prefixes = [
     "ghillie.github.noise",
     "ghillie.github.observability",
     "ghillie.logging",
-    "ghillie.telemetry",
+    "ghillie.signals",
     "ghillie.registry",  # generic — all ghillie.registry.* leaf entries must precede this
     "ghillie.reporting.config",
     "ghillie.reporting.errors",

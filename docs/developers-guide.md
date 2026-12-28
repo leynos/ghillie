@@ -286,6 +286,25 @@ single field and `apply_changes` for all the fields on a row. The importer
 reports changed rows once in `CatalogueImportResult`. A repeat commit SHA is
 skipped only for the same estate.
 
+### Estate and registry telemetry
+
+The application-facing `ghillie.signals.SignalSink` accepts `observe` for a
+count and duration in seconds, `transitions` for successful repository totals,
+and `span` for a named phase. Use `with sink.set(observer)` to substitute a
+recorder within one task. Keep estate keys, URLs, SQL and exception messages
+out of labels and spans.
+
+Hecate groups `ghillie.signals` with application code and `ghillie.telemetry`
+with outbound adapters. The default adapter uses `opentelemetry-api`,
+`opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-http`. Its cached
+`instruments()` builds private providers on first use. If setup fails, the
+adapter closes started workers and logs the error type once before using no-op
+instruments. See
+[collector configuration](users-guide.md#export-estate-and-registry-telemetry).
+The configuration tests load that example and intercept both exporters before
+they send data. The API tests exercise imports and syncs with in-memory SDK
+readers and check the terminal logs independently.
+
 ## Registry synchronization
 
 Catalogue synchronization projects an estate's catalogue components into the

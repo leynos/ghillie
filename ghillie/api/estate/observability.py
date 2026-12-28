@@ -26,8 +26,8 @@ import re
 import time
 import typing as typ
 
-from ghillie import telemetry
 from ghillie.logging import get_logger, log_error, log_info, log_warning
+from ghillie.signals import sink
 
 if typ.TYPE_CHECKING:
     from falcon.asgi import Request, Response
@@ -254,7 +254,7 @@ class EstateOutcomeMiddleware:
         if operation is None:
             return
         record_http_outcome(operation, resp.status_code)
-        telemetry.observe(
+        sink.get().observe(
             "estate.http",
             time.perf_counter() - req.context.estate_started,
             {

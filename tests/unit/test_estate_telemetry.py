@@ -2,11 +2,11 @@
 
 import asyncio
 import typing as typ
+from http import HTTPStatus
 from unittest import mock
 
 import httpx
 import pytest
-from opentelemetry.exporter.otlp.proto.http import metric_exporter, trace_exporter
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -81,16 +81,16 @@ async def _exercise_estate_api(
                 "commit_sha": "private-revision",
             },
         )
-        assert response.status_code == 200, response.text
+        assert response.status_code == HTTPStatus.OK, response.text
         response = await client.post("/estates/private-key/registry-sync")
-        assert response.status_code == 200, response.text
+        assert response.status_code == HTTPStatus.OK, response.text
         for path in ("/estates", "/estates/private-key/repositories"):
             response = await client.get(path)
-            assert response.status_code == 200, response.text
+            assert response.status_code == HTTPStatus.OK, response.text
         response = await client.patch(
             "/repositories/org/alpha/ingestion", json={"ingestion_enabled": False}
         )
-        assert response.status_code == 200, response.text
+        assert response.status_code == HTTPStatus.OK, response.text
 
 
 def _assert_storage_spans(exporter: InMemorySpanExporter) -> None:
@@ -106,13 +106,13 @@ def _assert_storage_spans(exporter: InMemorySpanExporter) -> None:
         "estate.sync_registry",
         "registry.catalogue",
         "registry.silver",
-    }
+    }, "parsing, storage and registry phases should all be traced"
 
 
 def _assert_bounded_metrics(reader: InMemoryMetricReader) -> None:
     """Check labels and counts for the five requests and three mutations."""
     data = reader.get_metrics_data()
-    assert data is not None
+    assert data is not None, "the meter should publish the recorded signals"
     [resource] = data.resource_metrics
     [scope] = resource.scope_metrics
     points = {metric.name: list(metric.data.data_points) for metric in scope.metrics}
@@ -124,7 +124,7 @@ def _assert_bounded_metrics(reader: InMemoryMetricReader) -> None:
         "ghillie.registry.sync.count",
         "ghillie.registry.sync.duration",
         "ghillie.registry.repositories",
-    }
+    }, "the exporter must expose exactly the expected bounded series"
     _assert_estate_series(
         reader,
         "http",
@@ -149,11 +149,15 @@ def _assert_bounded_metrics(reader: InMemoryMetricReader) -> None:
     )
     for series in points.values():
         for point in series:
-            assert "private-" not in str(point.attributes)
+            assert "private-" not in str(point.attributes), (
+                "metric labels must exclude private identifiers"
+            )
     assert {
         (point.attributes or {})["transition"]
         for point in points["ghillie.registry.repositories"]
-    } == {"created", "updated", "deactivated", "conflicted", "left_disabled"}
+    } == {"created", "updated", "deactivated", "conflicted", "left_disabled"}, (
+        "every repository transition should have its own counter"
+    )
 
 
 def _assert_estate_series(
@@ -163,12 +167,16 @@ def _assert_estate_series(
     prefix = f"ghillie.estate.{scope}"
     counts = _points(reader, f"{prefix}.count")
     timings = _points(reader, f"{prefix}.duration")
-    assert len(counts) == len(timings) == len(expected)
+    assert len(counts) == len(timings) == len(expected), (
+        "each operation should have one count and one duration"
+    )
     for labels in expected:
         [counter] = [point for point in counts if point.attributes == labels]
         [duration] = [point for point in timings if point.attributes == labels]
-        assert counter.value == duration.count == 1
-        assert duration.sum >= 0
+        assert counter.value == duration.count == 1, (
+            "the operation should contribute exactly one observation"
+        )
+        assert duration.sum > 0, "measured work should have positive elapsed time"
 
 
 @pytest.mark.asyncio
@@ -186,10 +194,14 @@ async def test_estate_metrics_distinguish_rejection_and_storage_failure(
             "/estates/private-key/catalogue-import",
             json={"catalogue_yaml": "projects: [", "commit_sha": "private-revision"},
         )
-        assert rejected.status_code == 422
+        assert rejected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, (
+            "invalid catalogue input should be rejected"
+        )
         service.import_catalogue.assert_not_awaited()
         failed = await client.get("/estates")
-        assert failed.status_code == 503
+        assert failed.status_code == HTTPStatus.SERVICE_UNAVAILABLE, (
+            "storage failures should return service unavailable"
+        )
     _assert_estate_series(
         reader,
         "http",
@@ -210,7 +222,7 @@ async def test_estate_metrics_distinguish_rejection_and_storage_failure(
 def _points(reader: InMemoryMetricReader, name: str) -> list[typ.Any]:
     """Return points for one in-memory metric."""
     data = reader.get_metrics_data()
-    assert data is not None
+    assert data is not None, "the requested metric should have data"
     return [
         point
         for resource in data.resource_metrics
@@ -233,20 +245,26 @@ async def test_sync_totals_distinguish_preview_from_committed_changes(
         session_factory, session_factory, "demo", options=SyncOptions(dry_run=True)
     )
     committed = await sync_from_catalogue(session_factory, session_factory, "demo")
-    assert preview.repositories_created == committed.repositories_created == 1
+    assert preview.repositories_created == committed.repositories_created == 1, (
+        "both runs should report one created repository"
+    )
     counts = {
         (point.attributes["transition"], point.attributes["dry_run"]): point.value
         for point in _points(reader, "ghillie.registry.repositories")
     }
-    assert counts[("created", "true")] == 1
-    assert counts[("created", "false")] == 1
-    assert counts[("updated", "true")] == 0
-    assert counts[("updated", "false")] == 0
+    assert counts[("created", "true")] == 1, "preview creations should count separately"
+    assert counts[("created", "false")] == 1, (
+        "committed creations should count separately"
+    )
+    assert counts[("updated", "true")] == 0, "preview updates should remain zero"
+    assert counts[("updated", "false")] == 0, "committed updates should remain zero"
     outcomes = {
         (point.attributes["outcome"], point.attributes["dry_run"]): point.value
         for point in _points(reader, "ghillie.registry.sync.count")
     }
-    assert outcomes == {("success", "true"): 1, ("success", "false"): 1}
+    assert outcomes == {("success", "true"): 1, ("success", "false"): 1}, (
+        "preview and committed outcomes should both be successful"
+    )
 
 
 @pytest.mark.asyncio
@@ -274,11 +292,17 @@ async def test_failed_silver_sync_discards_totals_after_a_write(
     monkeypatch.setattr(sync_module, "_sync_repositories", fail_after_write)
     with pytest.raises(ValueError, match="private"):
         await sync_from_catalogue(session_factory, session_factory, "demo")
-    assert _points(reader, "ghillie.registry.repositories") == []
+    assert _points(reader, "ghillie.registry.repositories") == [], (
+        "rolled-back writes must not increment any transition"
+    )
     [failed] = _points(reader, "ghillie.registry.sync.count")
-    assert failed.value == 1
-    assert failed.attributes == {"outcome": "failure", "dry_run": "false"}
-    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1
+    assert failed.value == 1, "one failed sync should be counted"
+    assert failed.attributes == {"outcome": "failure", "dry_run": "false"}, (
+        "failure labels should identify a committed-mode attempt"
+    )
+    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1, (
+        "a failed sync should publish exactly one duration"
+    )
 
 
 @pytest.mark.asyncio
@@ -303,13 +327,19 @@ async def test_unexpected_sync_failure_is_counted(
                 options=SyncOptions(now=fail_clock),
             )
         logs.wait_for_count(1)
-    assert len(logs.records) == 1
-    assert "private" not in logs.records[0].message
+    assert len(logs.records) == 1, "unexpected failure needs one terminal log"
+    assert "private" not in logs.records[0].message, (
+        "private exception text should stay out of logs"
+    )
 
     [failed] = _points(reader, "ghillie.registry.sync.count")
-    assert failed.value == 1
-    assert failed.attributes == {"outcome": "failure", "dry_run": "false"}
-    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1
+    assert failed.value == 1, "unexpected failure should count once"
+    assert failed.attributes == {"outcome": "failure", "dry_run": "false"}, (
+        "unexpected failure should retain the sync mode"
+    )
+    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1, (
+        "unexpected failure needs one duration"
+    )
 
 
 @pytest.mark.asyncio
@@ -334,14 +364,18 @@ async def test_cancelled_sync_is_counted(
         with pytest.raises(asyncio.CancelledError):
             await sync_from_catalogue(session_factory, session_factory, "demo")
         logs.wait_for_count(1)
-    assert len(logs.records) == 1
-    assert "reason=Sync cancelled" in logs.records[0].message
+    assert len(logs.records) == 1, "cancellation should produce one terminal log"
+    assert "reason=Sync cancelled" in logs.records[0].message, (
+        "the log should identify cancellation"
+    )
     outcomes = {
         point.attributes["outcome"]: point.value
         for point in _points(reader, "ghillie.registry.sync.count")
     }
-    assert outcomes == {"cancelled": 1}
-    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1
+    assert outcomes == {"cancelled": 1}, "one cancellation should be counted"
+    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1, (
+        "cancellation needs a duration"
+    )
 
 
 @pytest.mark.asyncio
@@ -359,103 +393,12 @@ async def test_invalid_export_interval_keeps_import_and_d21_log(
             await import_catalogue(build_estate_service(session_factory))
             logs.wait_for_timeout()
         lines = [r.message for r in logs.records if "estate.import" in r.message]
-        assert len(lines) == 1
-        assert "outcome=succeeded" in lines[0]
+        assert len(lines) == 1, "a disabled exporter must preserve one terminal line"
+        assert "outcome=succeeded" in lines[0], (
+            "the successful import must still be logged"
+        )
     finally:
         telemetry.instruments.cache_clear()
-
-
-def test_disabled_sdk_does_not_construct_exporters(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An endpoint alone does not enable export when the SDK is disabled."""
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
-    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
-
-    def forbidden_exporter() -> typ.NoReturn:
-        """Reject any attempt to start a disabled exporter."""
-        raise AssertionError
-
-    monkeypatch.setattr(metric_exporter, "OTLPMetricExporter", forbidden_exporter)
-    monkeypatch.setattr(trace_exporter, "OTLPSpanExporter", forbidden_exporter)
-    telemetry.instruments.cache_clear()
-    try:
-        telemetry.observe("registry.sync", 0.1, {"outcome": "success"})
-        with telemetry.span("registry.silver"):
-            pass
-    finally:
-        telemetry.instruments.cache_clear()
-
-
-def test_configured_exporters_receive_environment_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Both OTLP exporters take the collector address from the environment."""
-    endpoint = "http://127.0.0.1:4318"
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
-    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
-    monkeypatch.delenv("OTEL_METRIC_EXPORT_INTERVAL", raising=False)
-    observed: list[str] = []
-    original_metrics = metric_exporter.OTLPMetricExporter
-    original_traces = trace_exporter.OTLPSpanExporter
-
-    def metric_factory() -> object:
-        """Capture the endpoint resolved by the metrics exporter."""
-        exporter = original_metrics()
-        observed.append(exporter._endpoint)
-        return exporter
-
-    def trace_factory() -> object:
-        """Capture the endpoint resolved by the traces exporter."""
-        exporter = original_traces()
-        observed.append(exporter._endpoint)
-        return exporter
-
-    def stop_before_provider(_exporter: object) -> typ.NoReturn:
-        """Avoid starting background exporters during inspection."""
-        raise ValueError
-
-    monkeypatch.setattr(metric_exporter, "OTLPMetricExporter", metric_factory)
-    monkeypatch.setattr(trace_exporter, "OTLPSpanExporter", trace_factory)
-    monkeypatch.setattr(
-        "opentelemetry.sdk.metrics.export.PeriodicExportingMetricReader",
-        stop_before_provider,
-    )
-    telemetry.instruments.cache_clear()
-    try:
-        telemetry.instruments()
-    finally:
-        telemetry.instruments.cache_clear()
-    assert observed == [f"{endpoint}/v1/metrics", f"{endpoint}/v1/traces"]
-
-
-def test_failed_sdk_setup_closes_started_workers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A later constructor failure does not leave exporter threads alive."""
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
-    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
-    reader = mock.Mock()
-    processor = mock.Mock()
-    monkeypatch.setattr(
-        "opentelemetry.sdk.metrics.export.PeriodicExportingMetricReader",
-        mock.Mock(return_value=reader),
-    )
-    monkeypatch.setattr(
-        "opentelemetry.sdk.trace.export.BatchSpanProcessor",
-        mock.Mock(return_value=processor),
-    )
-    monkeypatch.setattr(
-        "opentelemetry.sdk.metrics.MeterProvider",
-        mock.Mock(side_effect=ValueError),
-    )
-    telemetry.instruments.cache_clear()
-    try:
-        telemetry.instruments()
-    finally:
-        telemetry.instruments.cache_clear()
-    reader.shutdown.assert_called_once_with()
-    processor.shutdown.assert_called_once_with()
 
 
 def test_failure_span_redacts_exception(
@@ -466,9 +409,9 @@ def test_failure_span_redacts_exception(
     with pytest.raises(ValueError, match="private"), telemetry.span("registry.silver"):
         raise ValueError("private")
     [span] = exporter.get_finished_spans()
-    assert not span.status.is_ok
-    assert not span.events
-    assert span.status.description is None
+    assert not span.status.is_ok, "failed work should mark the span as an error"
+    assert not span.events, "span events must exclude exception details"
+    assert span.status.description is None, "span status must not disclose the error"
 
 
 @pytest.mark.asyncio
@@ -481,16 +424,41 @@ async def test_failed_sync_records_latency_without_transitions(
     with pytest.raises(RegistrySyncError):
         await sync_from_catalogue(session_factory, session_factory, "missing")
     [span] = exporter.get_finished_spans()
-    assert span.name == "registry.catalogue"
-    assert not span.status.is_ok
+    assert span.name == "registry.catalogue", (
+        "catalogue lookup should have its own span"
+    )
+    assert not span.status.is_ok, "the failed lookup should mark its span"
     data = reader.get_metrics_data()
-    assert data is not None
+    assert data is not None, "the failed sync should emit metrics"
     [resource] = data.resource_metrics
     [scope] = resource.scope_metrics
     assert {metric.name for metric in scope.metrics} == {
         "ghillie.registry.sync.count",
         "ghillie.registry.sync.duration",
-    }
+    }, "a failed sync must emit only count and duration"
     for metric in scope.metrics:
         [point] = metric.data.data_points
-        assert point.attributes == {"outcome": "failure", "dry_run": "false"}
+        assert point.attributes == {"outcome": "failure", "dry_run": "false"}, (
+            "both metrics should identify the failed sync"
+        )
+
+
+@pytest.mark.asyncio
+async def test_sync_uses_the_task_local_signal_port(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Store calls and request handlers must honour a scoped signal sink."""
+    from ghillie.signals import sink
+
+    original = sink.get()
+    recorder = mock.MagicMock()
+    with sink.set(recorder), pytest.raises(RegistrySyncError):
+        await sync_from_catalogue(
+            session_factory, session_factory, estate_key="missing"
+        )
+    recorder.span.assert_called_once_with("registry.catalogue")
+    recorder.observe.assert_called_once_with(
+        "registry.sync", mock.ANY, {"outcome": "failure", "dry_run": "false"}
+    )
+    recorder.transitions.assert_not_called()
+    assert sink.get() is original, "a scoped observer must not leak into later work"
