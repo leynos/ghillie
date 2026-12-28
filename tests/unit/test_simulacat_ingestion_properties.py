@@ -13,11 +13,13 @@ import datetime as dt
 import functools
 import json
 import secrets
+from http import HTTPStatus
 from unittest import mock
 
 import httpx
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ghillie.bronze import RawEvent, init_bronze_storage
@@ -30,7 +32,6 @@ from tests.unit.estate_test_helpers import (
     build_registry,
     build_service,
     catalogue_document,
-    count_rows,
     import_catalogue,
 )
 from tests.unit.github_ingestion_test_helpers import (
@@ -65,7 +66,7 @@ def _issue_page_response(
         for offset, node in enumerate(page)
     ]
     return httpx.Response(
-        200,
+        HTTPStatus.OK,
         json={
             "data": {
                 "repository": {
@@ -106,16 +107,20 @@ async def _check_issue_pages(
         )
         events = [event async for event in client.iter_issues(_REPO, since=since)]
         expected = [str(index + 1) for index in range(count - 1, cutoff, -1)]
-        assert [event.source_event_id for event in events] == expected
+        assert [event.source_event_id for event in events] == expected, (
+            "Paging must select exactly the issues newer than the watermark"
+        )
         assert [event.occurred_at for event in events] == sorted(
             (event.occurred_at for event in events), reverse=True
-        )
+        ), "Events must arrive newest first"
         resume_at = replay_offset % (len(events) + 1)
         after = events[resume_at - 1].cursor if resume_at else None
         resumed = [
             event async for event in client.iter_issues(_REPO, since=since, after=after)
         ]
-        assert resumed == events[resume_at:]
+        assert resumed == events[resume_at:], (
+            "The cursor must resume at the expected suffix"
+        )
 
 
 @settings(max_examples=35, deadline=None)
@@ -164,20 +169,37 @@ async def _check_bronze_replay(ids: set[int], age_minutes: int) -> None:
             factory,
             client,
             config=GitHubIngestionConfig(
-                initial_lookback=dt.timedelta(days=1), overlap=dt.timedelta(0)
+                initial_lookback=dt.timedelta(days=1), overlap=dt.timedelta(minutes=5)
             ),
         )
         with mock.patch.object(ingestion, "utcnow", return_value=now):
             first = await worker.ingest_repository(_REPO)
+            rows = select(RawEvent.id, RawEvent.source_event_id).order_by(RawEvent.id)
+            async with factory() as session:
+                before = (await session.execute(rows)).all()
             second = await worker.ingest_repository(_REPO)
-        assert first.issues_ingested == len(ids)
-        assert second.issues_ingested == 0
-        assert await count_rows(factory, RawEvent) == len(ids)
+        assert first.issues_ingested == len(ids), (
+            "The first poll must deliver every generated issue"
+        )
+        assert second.issues_ingested == len(ids), (
+            "The overlap must redeliver every generated issue"
+        )
+        assert len(before) == len(ids), (
+            "The initial write must persist each generated issue once"
+        )
+        assert {source_id for _, source_id in before} == {str(i) for i in ids}, (
+            "Every stored source identifier must match a generated issue"
+        )
+        async with factory() as session:
+            assert (await session.execute(rows)).all() == before, (
+                "Replay must reuse the original Bronze row identifiers"
+            )
     finally:
         await engine.dispose()
 
 
 @settings(max_examples=12, deadline=None)
+@example(ids={1, 2}, age_minutes=120)
 @given(
     ids=st.sets(st.integers(min_value=1, max_value=30), max_size=8),
     age_minutes=st.integers(min_value=1, max_value=120),
@@ -185,7 +207,7 @@ async def _check_bronze_replay(ids: set[int], age_minutes: int) -> None:
 def test_bronze_replay_writes_each_source_event_once(
     ids: set[int], age_minutes: int
 ) -> None:
-    """A second poll adds no rows for any generated set or clock offset."""
+    """Redeliver all issues in the overlap and retain their original Bronze IDs."""
     asyncio.run(_check_bronze_replay(ids, age_minutes))
 
 
@@ -213,8 +235,12 @@ async def _check_operator_toggles(revisions: list[tuple[bool, bool]]) -> None:
             )
             await service.sync_registry("demo", dry_run=False)
             repo = await registry.get_repository_by_slug(_REPO.slug)
-            assert repo is not None
-            assert repo.ingestion_enabled is enabled
+            assert repo is not None, (
+                "Each revision must retain the registered repository"
+            )
+            assert repo.ingestion_enabled is enabled, (
+                "Catalogue sync must preserve the last operator toggle"
+            )
     finally:
         await engine.dispose()
 

@@ -161,14 +161,16 @@ async def _check_issues(client: GitHubGraphQLClient) -> None:
     issues = [item async for item in client.iter_issues(_REPO, since=_SINCE)]
     assert [item.source_event_id for item in issues] == [
         str(number) for number in range(102, 1, -1)
-    ]
+    ], "Paging must return every eligible issue in descending order"
     replay = [
         item
         async for item in client.iter_issues(
             _REPO, since=_SINCE, after=issues[-2].cursor
         )
     ]
-    assert replay == issues[-1:]
+    assert replay == issues[-1:], (
+        "Resuming at the page boundary must return only the last issue"
+    )
 
 
 def _run_time() -> dt.datetime:
@@ -210,13 +212,27 @@ async def test_github_activity_connections(
             _REPO, since=_SINCE, documentation_paths=_REPO.documentation_paths
         )
     ]
-    assert [item.source_event_id for item in pulls] == ["104", "103"]
-    assert pulls[0].payload["is_draft"] is False
-    assert pulls[1].payload["author_login"] == "ada"
-    assert pulls[1].payload["labels"] == ["docs"]
-    assert pulls[1].payload["is_draft"] is True
-    assert [item.source_event_id for item in commits] == ["tip", "guide"]
-    assert [item.source_event_id for item in docs] == ["guide:docs"]
+    assert [item.source_event_id for item in pulls] == ["104", "103"], (
+        "Only pull requests newer than the watermark should be present"
+    )
+    assert pulls[0].payload["is_draft"] is False, (
+        "The newest pull request is ready for review"
+    )
+    assert pulls[1].payload["author_login"] == "ada", (
+        "The simulator must preserve the draft author"
+    )
+    assert pulls[1].payload["labels"] == ["docs"], (
+        "The draft must retain its documentation label"
+    )
+    assert pulls[1].payload["is_draft"] is True, (
+        "The older pull request must remain a draft"
+    )
+    assert [item.source_event_id for item in commits] == ["tip", "guide"], (
+        "Only recent ancestors of the default branch qualify"
+    )
+    assert [item.source_event_id for item in docs] == ["guide:docs"], (
+        "Only the recent documentation commit should produce a change"
+    )
 
 
 @pytest.mark.asyncio
@@ -232,16 +248,20 @@ async def test_catalogue_sync_drives_incremental_ingestion(
     service = build_service(session_factory, registry)
     await _revise_catalogue(service)
     repo = await registry.get_repository_by_slug(_REPO.slug)
-    assert repo is not None
-    assert repo.documentation_paths == ("docs",)
+    assert repo is not None, "The imported repository must be visible"
+    assert repo.documentation_paths == ("docs",), (
+        "The catalogue must retain its documentation path"
+    )
     await _check_persisted_activity(session_factory, activity_client, repo)
 
     await service.set_ingestion(repo.owner, repo.name, enabled=False)
     preserved = await service.sync_registry("demo", dry_run=False)
-    assert preserved.repositories_left_disabled == (repo.slug,)
+    assert preserved.repositories_left_disabled == (repo.slug,), (
+        "Sync must report the operator-disabled repository"
+    )
     disabled = await registry.get_repository_by_slug(repo.slug)
-    assert disabled is not None
-    assert not disabled.ingestion_enabled
+    assert disabled is not None, "The disabled repository must still exist"
+    assert not disabled.ingestion_enabled, "Sync must preserve the operator's decision"
 
 
 async def _revise_catalogue(service: EstateManagementService) -> None:
@@ -249,12 +269,18 @@ async def _revise_catalogue(service: EstateManagementService) -> None:
     document = catalogue_document(repo_owner=_REPO.owner, repo_name=_REPO.name)
     await import_catalogue(service, catalogue_yaml=document)
     created = await service.sync_registry("demo", dry_run=False)
-    assert created.repositories_created == 1
+    assert created.repositories_created == 1, (
+        "The first sync must create exactly one repository"
+    )
     revised = document.rstrip() + "\n          documentation_paths: [docs]\n"
     updated = await import_catalogue(service, catalogue_yaml=revised, commit_sha="c2")
-    assert updated.repositories.updated == 1
+    assert updated.repositories.updated == 1, (
+        "Reimport must update the existing catalogue entry"
+    )
     synced = await service.sync_registry("demo", dry_run=False)
-    assert synced.repositories_updated == 1
+    assert synced.repositories_updated == 1, (
+        "Sync must update that repository without duplicating it"
+    )
 
 
 async def _check_persisted_activity(
@@ -279,8 +305,10 @@ async def _check_persisted_activity(
         pull_requests_ingested=2,
         issues_ingested=1,
         doc_changes_ingested=1,
-    )
+    ), "First ingestion must count the eligible events by stream"
     assert await worker.ingest_repository(repo) == GitHubIngestionResult(
         repo_slug=repo.slug
+    ), "The exact watermark must exclude every previously ingested event"
+    assert await count_rows(session_factory, RawEvent) == 6, (
+        "The second ingestion must preserve the six Bronze rows"
     )
-    assert await count_rows(session_factory, RawEvent) == 6
