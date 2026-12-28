@@ -46,26 +46,25 @@ class _Bridge:
         self.opened: list[mock.AsyncMock] = []
         self.closed: list[int] = []
 
-    def manager(self, config: object) -> contextlib.AbstractContextManager[None]:
+    def manager(self, config: object) -> mock.MagicMock:
         """Return a scoped process double that owns only its configured path."""
         path = typ.cast("_WorkerConfig", config).socket_path
 
-        @contextlib.contextmanager
-        def running() -> typ.Iterator[None]:
-            """Keep the listener active for its context lifetime."""
+        def start() -> None:
+            """Reject a socket already held by another generation."""
             assert path not in self.active, "socket path has a single owner"
             self.active.add(path)
-            try:
-                yield
-            finally:
-                self.active.remove(path)
 
-        return running()
+        manager = mock.MagicMock()
+        manager.start.side_effect = start
+        manager.stop.side_effect = lambda: self.active.discard(path)
+        manager.is_running.side_effect = lambda: path in self.active
+        return manager
 
     def engine(self, url: str) -> AsyncEngine:
         """Create a probe engine for the selected worker."""
         directory = str(make_url(url).query["host"])
-        path = str(Path(directory) / ".s.PGSQL.5432")
+        path = str(Path(directory).resolve() / ".s.PGSQL.5432")
         engine = mock.MagicMock(spec=AsyncEngine)
 
         @contextlib.asynccontextmanager
@@ -121,7 +120,7 @@ class _WorkerSocketMachine(RuleBasedStateMachine):
         client_count = len(self.bridge.opened)
         url = start_worker(
             stack, manager_factory=self.bridge.manager, probe=self._probe
-        )
+        ).url
         assert len(self.bridge.engines) == engine_count + 2, (
             "startup must use the two-connection probe"
         )
@@ -129,7 +128,7 @@ class _WorkerSocketMachine(RuleBasedStateMachine):
             "startup must open two independent connections"
         )
         directory = str(make_url(url).query["host"])
-        path = str(Path(directory) / ".s.PGSQL.5432")
+        path = str(Path(directory).resolve() / ".s.PGSQL.5432")
         self.workers.append((stack, url, path))
         self._check()
 

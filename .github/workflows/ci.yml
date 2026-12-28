@@ -167,12 +167,14 @@ jobs:
       - name: Verify PGlite reconnects and per-test isolation
         env:
           GHILLIE_TEST_DB: pglite
+          PY_PGLITE_CACHE_DIR: ${{ github.workspace }}/.uv-cache/phlump-runtime
         run: |
           uv run python -m pytest -q -p tests.slow_worker tests/unit/test_conftest_external_postgres.py -k slow_worker_start
-          uv run pytest -q \
+          GHILLIE_PGLITE_OFFLINE=1 uv run pytest -q -n 2 \
+            tests/unit/test_worker_recycling.py \
             tests/unit/test_conftest_external_postgres.py \
             tests/unit/test_worker_schema_reset.py \
-            -k worker_reuses_server
+            -k 'worker_reuses_server or worker_url_survives_recycling'
 
       - name: Exercise adoption with independent reader and writer sessions
         env:

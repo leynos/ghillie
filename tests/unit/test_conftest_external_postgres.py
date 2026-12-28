@@ -184,9 +184,11 @@ def test_local_worker_engine_disables_tls_and_connection_pooling(
     engine = worker_database.local_engine("sqlite+aiosqlite://")
 
     try:
-        assert observed["connect_args"] == {"ssl": False}, (
-            "the private bridge must not attempt TLS"
-        )
+        assert observed["connect_args"] == {
+            "ssl": False,
+            "statement_cache_size": 0,
+            "prepared_statement_cache_size": 0,
+        }, "the private bridge must not attempt TLS"
         assert observed["poolclass"] is NullPool, (
             "local sockets cannot move between asyncio event loops"
         )
@@ -214,7 +216,7 @@ async def test_session_factory_propagates_local_schema_reset_failure(
     monkeypatch.setattr(conftest, "_setup_sqlite", sqlite_setup)
 
     session_factory = _session_factory_fixture()(
-        tmp_path, "postgresql+asyncpg://worker"
+        tmp_path, "postgresql+asyncpg://worker", mock.MagicMock()
     )
     with pytest.raises(OSError, match="schema reset failed"):
         await anext(session_factory)
@@ -232,16 +234,18 @@ def test_successful_worker_start_registers_manager_cleanup(
     manager = mock.MagicMock()
     manager.__enter__.return_value = manager
 
-    def start_worker(stack: contextlib.ExitStack) -> str:
+    def start_worker(stack: contextlib.ExitStack) -> worker_database.Worker:
         """Attach a manager whose cleanup can be checked."""
         stack.enter_context(manager)
-        return "postgresql+asyncpg://worker"
+        return worker_database.Worker("postgresql+asyncpg://worker", manager)
 
     config.stash[conftest.WORKER_START] = start_worker
     monkeypatch.setenv("GHILLIE_TEST_DB", "pglite")
     monkeypatch.setattr(conftest, "_PGLITE_AVAILABLE", True)
 
-    assert conftest._provision_worker(config) == "postgresql+asyncpg://worker", (
+    worker = conftest._provision_worker(config)
+    assert worker is not None, "a successful start should retain its owner"
+    assert worker.url == "postgresql+asyncpg://worker", (
         "pytest should retain the selected worker URL"
     )
 
@@ -512,7 +516,7 @@ def test_workers_use_private_socket_directories() -> None:
                     stack,
                     manager_factory=manager_factory,
                     probe=probe,
-                )
+                ).url
             )
             for _ in range(2)
         ]
@@ -523,7 +527,7 @@ def test_workers_use_private_socket_directories() -> None:
         ):
             config = call.args[0]
             assert directory.is_dir(), "the private directory must survive startup"
-            assert Path(config.socket_path) == directory / ".s.PGSQL.5432", (
+            assert Path(config.socket_path) == directory.resolve() / ".s.PGSQL.5432", (
                 "the client and server must use the same worker directory"
             )
     assert not any(path.exists() for path in directories), "worker sockets must close"
@@ -558,4 +562,4 @@ def test_worker_start_timeout_closes_the_entered_manager(
             probe=probe,
         )
 
-    manager.__exit__.assert_called_once()
+    manager.stop.assert_called_once()

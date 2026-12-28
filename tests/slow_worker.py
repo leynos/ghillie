@@ -22,7 +22,7 @@ if typ.TYPE_CHECKING:
 def pytest_configure(config: pytest.Config) -> None:
     """Delay startup beyond the probe's timeout without delaying test setup."""
 
-    def delayed_start(stack: contextlib.ExitStack) -> str:
+    def delayed_start(stack: contextlib.ExitStack) -> worker_database.Worker:
         """Model a slow dependency install before probing the real server."""
         time.sleep(1.5)
         return worker_database.start_worker(stack)

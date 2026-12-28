@@ -1,5 +1,16 @@
 # Testing SQLAlchemy 2.x with Postgres: PyTest and **py-pglite** Guide
 
+## Ghillie test contract
+
+Use
+[the worker fixtures](developers-guide.md#worker-lifetime-and-offline-reuse)
+for this repository. Ghillie pins Phlump under the Python import name
+`py_pglite`. The upstream examples below describe standalone experiments.
+Installing upstream py-pglite into this environment would replace the tested
+bridge. Ghillie retains a private worker process across setups, reconstructs
+the public schema and uses a fresh unpooled engine for each test. Use
+disposable PostgreSQL for concurrent writers and independent sessions.
+
 ## Why Use **py-pglite** for SQLAlchemy Tests
 
 Testing a PostgreSQL-backed application can be slow or complex when real

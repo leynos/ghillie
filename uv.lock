@@ -243,7 +243,7 @@ dev = [
     { name = "hypothesis", specifier = ">=6.156.6,<7" },
     { name = "packaging", specifier = ">=25.0,<27" },
     { name = "plumbum", specifier = ">=2.0.1,<3" },
-    { name = "py-pglite", extras = ["asyncpg"], git = "https://github.com/leynos/phlump.git?rev=58bc57ca382a20820f58d86a93ccc6820abdb794" },
+    { name = "py-pglite", extras = ["asyncpg"], git = "https://github.com/leynos/phlump.git?rev=f23d35eb2a38f6a29eb482f2f1bd4e8a6316da38" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -569,9 +569,10 @@ wheels = [
 [[package]]
 name = "py-pglite"
 version = "0.5.3"
-source = { git = "https://github.com/leynos/phlump.git?rev=58bc57ca382a20820f58d86a93ccc6820abdb794#58bc57ca382a20820f58d86a93ccc6820abdb794" }
+source = { git = "https://github.com/leynos/phlump.git?rev=f23d35eb2a38f6a29eb482f2f1bd4e8a6316da38#f23d35eb2a38f6a29eb482f2f1bd4e8a6316da38" }
 dependencies = [
     { name = "psutil" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]

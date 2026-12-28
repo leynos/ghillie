@@ -43,8 +43,10 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
 logger = get_logger(__name__)
-WORKER_START = pytest.StashKey[cabc.Callable[[contextlib.ExitStack], str]]()
-_WORKER_PGLITE_URL: pytest.StashKey[str | None] = pytest.StashKey()
+WORKER_START = pytest.StashKey[
+    cabc.Callable[[contextlib.ExitStack], worker_database.Worker]
+]()
+_WORKER_PGLITE_URL: pytest.StashKey[worker_database.Worker | None] = pytest.StashKey()
 
 
 class ExternalPostgresUnderXdistError(RuntimeError):
@@ -105,7 +107,7 @@ def pytest_collection_modifyitems(
     config.stash[_WORKER_PGLITE_URL] = _provision_worker(config)
 
 
-def _provision_worker(config: pytest.Config) -> str | None:
+def _provision_worker(config: pytest.Config) -> worker_database.Worker | None:
     """Respect the selected backend and retain a healthy server until shutdown."""
     required = os.getenv("GHILLIE_TEST_DB", "").lower() == "pglite"
     if required and not _PGLITE_AVAILABLE:
@@ -117,7 +119,7 @@ def _provision_worker(config: pytest.Config) -> str | None:
     try:
         with contextlib.ExitStack() as stack:
             start = config.stash.get(WORKER_START, worker_database.start_worker)
-            url = start(stack)
+            worker = start(stack)
             config.add_cleanup(stack.pop_all().close)
     except Exception as exc:
         # Only initial availability may trigger fallback. A failed reset
@@ -128,7 +130,7 @@ def _provision_worker(config: pytest.Config) -> str | None:
             logger, "py-pglite unavailable, falling back to SQLite", exc_info=exc
         )
         return None
-    return url
+    return worker
 
 
 @pytest.fixture(scope="session")
@@ -142,7 +144,8 @@ def worker_pglite_url(pytestconfig: pytest.Config) -> str | None:
     """Share a provisioned server per worker while test pools stay local."""
     if _WORKER_PGLITE_URL not in pytestconfig.stash:
         pytestconfig.stash[_WORKER_PGLITE_URL] = _provision_worker(pytestconfig)
-    return pytestconfig.stash[_WORKER_PGLITE_URL]
+    worker = pytestconfig.stash[_WORKER_PGLITE_URL]
+    return worker.url if worker else None
 
 
 async def _init_all_storage(engine: AsyncEngine) -> None:
@@ -199,18 +202,22 @@ async def _setup_sqlite(tmp_path: Path) -> AsyncEngine:
 async def session_factory(
     tmp_path: Path,
     worker_pglite_url: str | None,
+    pytestconfig: pytest.Config,
 ) -> typ.AsyncIterator[async_sessionmaker[AsyncSession]]:
     """Yield a fresh async session factory for the configured test database."""
-    external_url = _external_postgres_url()
-    if external_url is not None:
-        engine = await _setup_external_postgres(external_url)
-    elif worker_pglite_url is not None:
-        engine = await _reset_postgres(worker_database.local_engine(worker_pglite_url))
-    else:
-        engine = await _setup_sqlite(tmp_path)
+    async with contextlib.AsyncExitStack() as stack:
+        external_url = _external_postgres_url()
+        if external_url is not None:
+            engine = await _setup_external_postgres(external_url)
+        elif worker_pglite_url is not None:
+            worker = pytestconfig.stash[_WORKER_PGLITE_URL]
+            assert worker is not None, "a local URL requires a live Phlump owner"
+            await stack.enter_async_context(worker.database.lease())
+            engine = await _reset_postgres(
+                worker_database.local_engine(worker_pglite_url)
+            )
+        else:
+            engine = await _setup_sqlite(tmp_path)
 
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-    finally:
-        await engine.dispose()
+        stack.push_async_callback(engine.dispose)
+        yield async_sessionmaker(engine, expire_on_commit=False)

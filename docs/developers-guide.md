@@ -1216,10 +1216,10 @@ make test
 
 Tests run in parallel using pytest-xdist. The test suite uses py-pglite for
 Postgres semantics when available, falling back to SQLite otherwise. Each
-worker starts at most one PGlite server. Two short, read-only connections check
-that the bridge accepts a reconnect before the worker chooses its backend. Each
-test gets a fresh engine and a rebuilt public schema so even committed changes
-stay isolated.
+worker runs at most one PGlite server at a time. Two short, read-only
+connections check that the bridge accepts a reconnect before the worker chooses
+its backend. Each test gets a fresh engine and a rebuilt public schema so even
+committed changes stay isolated.
 
 Declare the database dependency during collection so a worker starts PGlite
 before the first test's timeout begins. Pytest-bdd resolves step arguments at
@@ -1231,10 +1231,85 @@ startup time counts against that test. Collection-only runs and selections
 without database fixtures do not start a server.
 
 Keep backend selection in `tests/conftest.py`. The `tests.worker_database`
-module starts the listener, probes two fresh connections and creates unpooled
+module delegates startup to Phlump, probes two connections and creates unpooled
 engines so connections cannot cross event loops. The CI plugin
 `tests.slow_worker` delays the public `start_worker` function to test slow
 startup.
+
+### Worker lifetime and offline reuse
+
+Phlump's `WorkerDatabase` owns the child, private socket, locked dependency
+cache and replacement schedule. Ghillie owns backend selection, SQL probes,
+schema reset and engine disposal. Each `session_factory` setup holds a lease
+through teardown. The next setup after 400 leases replaces the listener. The
+session URL points through a private symlink which changes atomically after the
+replacement passes both probes. Reconnect using the URL. Never retain a
+connection between tests. An unexpected exit fails the checkout and a failing
+test body is never retried.
+
+Prime the cache with Node.js and npm available, then check offline startup and
+recycling. All workers can share the verified modules. Keep each worker's
+database and temporary sockets private.
+
+```bash
+export PY_PGLITE_CACHE_DIR="$PWD/.uv-cache/phlump-runtime"
+export GHILLIE_TEST_DB=pglite
+uv run python -c 'from py_pglite import provision_dependencies; provision_dependencies()'
+GHILLIE_PGLITE_OFFLINE=1 uv run pytest -n 2 -q tests/unit/test_worker_{schema_reset,recycling}.py
+```
+
+Offline mode refuses a missing or invalid runtime. Pair it with strict backend
+selection to propagate provisioning errors. Auto mode permits SQLite only
+during initial selection. Node dependencies use Phlump's npm lockfile. The
+development pin in `pyproject.toml` and `uv.lock` identifies the exact bridge.
+Keep both asyncpg and SQLAlchemy statement caches disabled because server-side
+prepared names can survive a client disconnect. A new connection does not
+guarantee isolated temporary tables.
+
+### Worker qualification measurements
+
+On a shared Linux host with 32 logical CPUs, Python 3.14.10 and Node 26.13.0,
+the following runs used CPU affinity 0–15. The baseline was Ghillie `b3b937b1`.
+The shared-worker runs pinned Phlump
+`f23d35eb2a38f6a29eb482f2f1bd4e8a6316da38`. Peak values are bytes per Node
+process, sampled periodically. The elapsed times are individual pytest runs.
+Host contention varied, so these runs cannot establish a speedup.
+
+| Run            | Workers | Seconds | Starts / exits | Peak RSS  | Peak JS heap |
+| -------------- | ------: | ------: | -------------: | --------: | -----------: |
+| Baseline       | 4       | 164.99  | 4 / 4          | 799166464 | 85252472     |
+| Cold cache     | 4       | 92.58   | 6 / 6          | 768626688 | 56756800     |
+| Offline        | 4       | 105.75  | 6 / 6          | 765915136 | 55337144     |
+| Offline stress | 8       | 79.60   | 10 / 10        | 754835456 | 76793448     |
+
+The baseline passed 1,762 tests. Each candidate run passed 1,763 and skipped
+19, with no reconnect errors or fallback. The extra test starts a private
+worker and replaces it after two leases, accounting for two extra processes. An
+earlier cold run failed the CLI property test's input generation health check
+at 1.11 seconds. A fresh cold run passed without changing that check.
+
+The separate 401-setup run used fresh event loops, schema reconstruction and
+large Unicode values. It recorded two starts and two exits, one planned recycle
+and no crashes. Peak RSS reached 1,129,574,400 bytes. The peak JavaScript heap
+was 65,473,664 bytes. This short suite alone cannot rule out longer-term
+growth. Retain the 400-setup budget based on Phlump's 2,100-reset comparison. A
+separate disposable PostgreSQL run passed 37 tests with one skip. Use that tier
+to assess overlapping writers.
+
+To reproduce, start with a new cache directory and a short private temporary
+path. Set `WORKER_TRACE` to a different file for each run. Repeat the offline
+command with eight workers for the stress case. The trace includes the PID,
+time, RSS, heap and array-buffer usage at startup, sampling and exit.
+
+```bash
+export GHILLIE_TEST_DB=pglite
+export PY_PGLITE_CACHE_DIR="$PWD/.uv-cache/qualification"
+export NODE_OPTIONS="--require=$PWD/tests/worker_memory.cjs"
+WORKER_TRACE="$TMPDIR/cold.jsonl" taskset -c 0-15 uv run pytest -n 4 -q
+export GHILLIE_PGLITE_OFFLINE=1
+WORKER_TRACE="$TMPDIR/warm.jsonl" taskset -c 0-15 uv run pytest -n 4 -q
+WORKER_TRACE="$TMPDIR/reset.jsonl" uv run python -m tests.unit.test_worker_recycling
+```
 
 ### Database backend selection
 
