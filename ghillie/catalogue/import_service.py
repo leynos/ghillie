@@ -7,7 +7,8 @@ run_sync. The importer facade preserves the public imports for applications.
 
 build_importer_from_url constructs an importer for a database URL. A supplied
 commit SHA identifies a revision within one estate, so a second estate can
-import the same commit independently.
+import the same commit independently. Repeating a recorded SHA for that
+estate skips reconciliation and returns a skipped result.
 """
 
 from __future__ import annotations

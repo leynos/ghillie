@@ -14,7 +14,11 @@ from hypothesis import strategies as st
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from ghillie.catalogue import CatalogueImporter, init_catalogue_storage
+from ghillie.catalogue import (
+    CatalogueImporter,
+    CatalogueImportResult,
+    init_catalogue_storage,
+)
 from ghillie.catalogue.models import Catalogue, Component, ComponentLink, Project
 from ghillie.catalogue.storage import ComponentEdgeRecord, ComponentRecord
 
@@ -98,6 +102,10 @@ async def test_persisted_edge_counters_converge(before: Edges, after: Edges) -> 
             assert result.edges_updated == changed, (
                 "only kind changes should count as updates"
             )
+            if revision == 2:
+                assert result == CatalogueImportResult("alpha", str(revision)), (
+                    "repeating identical data should leave every counter at zero"
+                )
             await _assert_persisted(factory, desired)
             previous = desired
     finally:

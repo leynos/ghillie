@@ -267,11 +267,9 @@ caller's session and the counters in `ghillie.catalogue.import_changes`.
 Committing inside a helper would break dry runs. Keep broker and job
 configuration outside this module.
 
-Hecate places `import_service`, `reconciliation` and `import_changes` in
-`application`. Keep the watcher and `import_actor` in `inbound_adapter`. The
-`importer` re-export belongs in `package_facade`, after the specific module
-prefixes. Keep `Path` and `CatalogueImportResult` available at runtime for
-callers that inspect `import_path` and `run_sync` with `get_type_hints`.
+Keep `Path` and `CatalogueImportResult` available at runtime for callers that
+inspect `import_path` and `run_sync` with `get_type_hints`. The regression test
+`test_importer_path_annotations_resolve_at_runtime` checks both entry points.
 
 The watcher enqueues `import_catalogue_job`. It caches the importer built by
 `build_importer_from_url` by database URL, estate key and estate name.
@@ -567,7 +565,17 @@ in the design document's decision records.
 ### Hecate group placement
 
 Hecate enforces the declared import direction through `[tool.hecate]` in
-`pyproject.toml`. The estate boundary spans four groups:
+`pyproject.toml`. The catalogue importer uses the following groups.
+
+- `ghillie.catalogue.import_service`, `ghillie.catalogue.reconciliation` and
+  `ghillie.catalogue.import_changes` belong to `application` because they own
+  import policy, row matching and change accounting.
+- The watcher and `ghillie.catalogue.import_actor` belong to `inbound_adapter`
+  because they translate repository events and broker jobs into imports.
+- `ghillie.catalogue.importer` belongs to `package_facade` because it re-exports
+  the public API. Keep this rule after the specific module prefixes.
+
+The estate boundary spans four groups:
 
 - `ghillie.estate.errors`, `ghillie.estate.models`, and `ghillie.estate.ports`
   are `domain_ports`; that group may import only `domain_ports`.

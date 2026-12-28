@@ -4,6 +4,11 @@ The import service calls these helpers in project, component and edge order.
 They update a shared CatalogueImportResult and return indexes for the next
 stage. The caller owns commit and rollback, including dry runs.
 
+reconcile_projects matches project rows. ComponentReconciler.reconcile
+uses catalogue_components to iterate the desired records and
+ensure_repository to resolve their repositories. reconcile_edges applies
+the links once both endpoint IDs are known.
+
 Keep a repository if another estate still references it, even when the
 current catalogue drops the last local component using it.
 """
