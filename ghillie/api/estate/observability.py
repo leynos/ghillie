@@ -30,6 +30,8 @@ from ghillie.logging import get_logger, log_error, log_info, log_warning
 from ghillie.signals import sink
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from falcon.asgi import Request, Response
 
 logger = get_logger(__name__)
@@ -225,9 +227,13 @@ class EstateOutcomeMiddleware:
     Non-estate routes, such as the health probes, are ignored.
     """
 
+    def __init__(self, clock: cabc.Callable[[], float] = time.perf_counter) -> None:
+        """Use one monotonic clock for both request boundaries."""
+        self._clock = clock
+
     async def process_request(self, req: Request, resp: Response) -> None:
         """Start timing before authentication and routing."""
-        req.context.estate_started = time.perf_counter()
+        req.context.estate_started = self._clock()
 
     async def process_response(
         self,
@@ -256,7 +262,7 @@ class EstateOutcomeMiddleware:
         record_http_outcome(operation, resp.status_code)
         sink.get().observe(
             "estate.http",
-            time.perf_counter() - req.context.estate_started,
+            self._clock() - req.context.estate_started,
             {
                 "operation": operation,
                 "outcome": classify_outcome(resp.status_code),

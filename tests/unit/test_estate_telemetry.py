@@ -324,12 +324,18 @@ async def test_unexpected_sync_failure_is_counted(
                 session_factory,
                 session_factory,
                 "demo",
-                options=SyncOptions(now=fail_clock),
+                options=SyncOptions(
+                    now=fail_clock,
+                    monotonic=iter((10.0, 10.25)).__next__,
+                ),
             )
         logs.wait_for_count(1)
     assert len(logs.records) == 1, "unexpected failure needs one terminal log"
     assert "private" not in logs.records[0].message, (
         "private exception text should stay out of logs"
+    )
+    assert "Unexpected sync failure (ValueError)" in logs.records[0].message, (
+        "unexpected failures should identify their class without private details"
     )
 
     [failed] = _points(reader, "ghillie.registry.sync.count")
@@ -337,9 +343,8 @@ async def test_unexpected_sync_failure_is_counted(
     assert failed.attributes == {"outcome": "failure", "dry_run": "false"}, (
         "unexpected failure should retain the sync mode"
     )
-    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1, (
-        "unexpected failure needs one duration"
-    )
+    [duration] = _points(reader, "ghillie.registry.sync.duration")
+    assert duration.sum == pytest.approx(0.25), "failure latency should be measured"
 
 
 @pytest.mark.asyncio
@@ -362,7 +367,12 @@ async def test_cancelled_sync_is_counted(
     )
     with capture_femto_logs("ghillie.registry.observability") as logs:
         with pytest.raises(asyncio.CancelledError):
-            await sync_from_catalogue(session_factory, session_factory, "demo")
+            await sync_from_catalogue(
+                session_factory,
+                session_factory,
+                "demo",
+                options=SyncOptions(monotonic=iter((10.0, 10.5)).__next__),
+            )
         logs.wait_for_count(1)
     assert len(logs.records) == 1, "cancellation should produce one terminal log"
     assert "reason=Sync cancelled" in logs.records[0].message, (
@@ -373,9 +383,8 @@ async def test_cancelled_sync_is_counted(
         for point in _points(reader, "ghillie.registry.sync.count")
     }
     assert outcomes == {"cancelled": 1}, "one cancellation should be counted"
-    assert len(_points(reader, "ghillie.registry.sync.duration")) == 1, (
-        "cancellation needs a duration"
-    )
+    [duration] = _points(reader, "ghillie.registry.sync.duration")
+    assert duration.sum == pytest.approx(0.5), "cancelled latency should be measured"
 
 
 @pytest.mark.asyncio
@@ -389,9 +398,14 @@ async def test_invalid_export_interval_keeps_import_and_d21_log(
     monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
     telemetry.instruments.cache_clear()
     try:
-        with capture_femto_logs("ghillie.estate.observability") as logs:
-            await import_catalogue(build_estate_service(session_factory))
-            logs.wait_for_timeout()
+        with capture_femto_logs("ghillie.telemetry") as setup_logs:
+            with capture_femto_logs("ghillie.estate.observability") as logs:
+                await import_catalogue(build_estate_service(session_factory))
+                logs.wait_for_timeout()
+            setup_logs.wait_for_count(1)
+        assert [record.message for record in setup_logs.records] == [
+            "OTLP setup failed (ValueError). Telemetry export disabled."
+        ], "invalid interval must fail setup and warn once"
         lines = [r.message for r in logs.records if "estate.import" in r.message]
         assert len(lines) == 1, "a disabled exporter must preserve one terminal line"
         assert "outcome=succeeded" in lines[0], (

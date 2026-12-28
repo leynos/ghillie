@@ -93,6 +93,7 @@ class SyncOptions:
 
     dry_run: bool = False
     now: cabc.Callable[[], dt.datetime] = utcnow
+    monotonic: cabc.Callable[[], float] = time.perf_counter
     upsert_strategy: UpsertStrategy = dataclasses.field(
         default_factory=lambda: _DEFAULT_UPSERT_STRATEGY
     )
@@ -128,7 +129,7 @@ def _record_failed_sync(
     elif isinstance(error, asyncio.CancelledError):
         reason = "Sync cancelled"
     else:
-        reason = "Unexpected sync failure"
+        reason = f"Unexpected sync failure ({type(error).__name__})"
     sink.get().observe(
         "registry.sync", elapsed, {"outcome": outcome, "dry_run": str(dry_run).lower()}
     )
@@ -171,7 +172,7 @@ async def sync_from_catalogue(
 
     """
     resolved = SyncOptions() if options is None else options
-    started = time.perf_counter()
+    started = resolved.monotonic()
     try:
         with sink.get().span("registry.catalogue"):
             catalogue_repos, estate_id = await _load_catalogue_repositories_or_raise(
@@ -194,11 +195,11 @@ async def sync_from_catalogue(
         _record_failed_sync(
             estate_key,
             dry_run=resolved.dry_run,
-            elapsed=time.perf_counter() - started,
+            elapsed=resolved.monotonic() - started,
             error=exc,
         )
         raise
-    elapsed = time.perf_counter() - started
+    elapsed = resolved.monotonic() - started
     _record_totals(result, elapsed, dry_run=resolved.dry_run)
     log_sync_completed(
         result,

@@ -301,9 +301,17 @@ with outbound adapters. The default adapter uses `opentelemetry-api`,
 adapter closes started workers and logs the error type once before using no-op
 instruments. See
 [collector configuration](users-guide.md#export-estate-and-registry-telemetry).
-The configuration tests load that example and intercept both exporters before
-they send data. The API tests exercise imports and syncs with in-memory SDK
-readers and check the terminal logs independently.
+These dependencies are bounded to `>=1.35,<2` in `pyproject.toml`; `uv.lock`
+pins the resolved versions. The configuration tests load that example and
+exercise both exporters against a loopback OTLP receiver. The API tests
+exercise imports and syncs with in-memory SDK readers and check terminal logs.
+
+Each scope exposes `.count` and `.duration` (seconds): `ghillie.estate.http`,
+`ghillie.estate.mutation`, and `ghillie.registry.sync`. HTTP dimensions are
+`operation`, `outcome`, and `status_class`; mutation uses `operation` and
+`outcome`; sync uses `outcome` and `dry_run`. `ghillie.registry.repositories`
+counts settled changes with `transition` and `dry_run`. Keep the dimensions
+bounded to those vocabularies.
 
 ## Registry synchronization
 
@@ -704,12 +712,19 @@ registered first in the application's stack so its response hook runs last,
 after the session middleware has settled the final status; Falcon calls that
 hook even when an earlier request hook raised. A request rejected before
 routing, such as an unauthenticated one, is therefore counted against the
-endpoint its path names, matched through the same route shapes. The event
-carries only three bounded labels: the operation (the `EstateManagement` method
-name), the outcome (`succeeded`, `rejected`, or `failed`), and the status class
-(`2xx`, `4xx`, or `5xx`). No estate key, repository name, commit SHA, or error
-string is ever a label. A success logs at INFO, a rejection at WARNING, and a
-failure at ERROR.
+endpoint its path names, matched through the same route shapes.
+
+The request hook starts a monotonic timer. The response hook records the
+elapsed time in `ghillie.estate.http.duration` after the final status is known.
+Storage spans are opened around repository operations by the estate persistence
+wrapper; they carry fixed operation names and mark failures without exception
+text.
+
+The HTTP event carries only three bounded labels: the operation (the
+`EstateManagement` method name), the outcome (`succeeded`, `rejected`, or
+`failed`), and the status class (`2xx`, `4xx`, or `5xx`). No estate key,
+repository name, commit SHA, or error string is ever a label. A success logs at
+INFO, a rejection at WARNING, and a failure at ERROR.
 
 The one-event-per-request rule is a property of the middleware, not of the log
 sink. femtologging writes each record through a bounded queue with an overflow

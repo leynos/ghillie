@@ -1200,7 +1200,10 @@ endpoint unset or set `OTEL_SDK_DISABLED=true` to disable export. Restart the
 process after changing configuration. If the configured SDK cannot start (for
 example, an invalid export interval), Ghillie logs one warning with the error
 type and uses no-op instruments. The import or sync still runs and its
-structured terminal log remains available.
+structured terminal log remains available. The warning begins
+`OTLP setup failed (<error class>). Telemetry export disabled.`; check the
+collector configuration and restart to retry. Ghillie does not include the
+endpoint or other configuration values in that warning.
 
 For each of `ghillie.estate.http`, `ghillie.estate.mutation` and
 `ghillie.registry.sync`, query the `.count` counter and the `.duration`
