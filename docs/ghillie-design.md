@@ -233,9 +233,9 @@ The public `ghillie.catalogue.importer` module re-exports the import API. See
 the [importer boundaries](developers-guide.md#catalogue-importer) and
 [import instructions](users-guide.md#importing-a-catalogue-into-the-database).
 `import_service` owns transactions and idempotency, `reconciliation` applies
-changes using the field helpers and counters in `import_changes`, and
-`import_actor` owns Dramatiq registration and worker caching. The watcher
-enqueues jobs through this inbound adapter.
+changes using the field helpers in `import_changes` and counters in
+`import_result`, and `import_actor` owns Dramatiq registration and worker
+caching. The watcher enqueues jobs through this inbound adapter.
 
 - Catalogue files are parsed with a YAML 1.2 loader, so ambiguous scalars such
   as `on` stay as strings. This avoids silent type flips when repository
