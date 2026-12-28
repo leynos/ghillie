@@ -1,4 +1,9 @@
-"""Configure the Dramatiq broker and cache importers for worker jobs."""
+"""Configure the Dramatiq broker and cache importers for worker jobs.
+
+Worker jobs resolve a cached CatalogueImporter from import_service and pass
+the path and revision to its synchronous entry point. Keep broker setup here
+so that reconciliation can run without an actor or a worker process.
+"""
 
 from __future__ import annotations
 

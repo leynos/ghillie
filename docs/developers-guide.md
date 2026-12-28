@@ -252,6 +252,21 @@ application modules, inbound adapters, and outbound adapters. The adoption
 rationale is recorded in
 `docs/adrs/adr-0003-adopt-hecate-for-architecture-checks.md`.
 
+### Catalogue importer
+
+Application code imports `CatalogueImporter` from the public
+`ghillie.catalogue.importer` facade. Its implementation in
+`ghillie.catalogue.import_service` owns the transaction, duplicate revision
+check and dry-run rollback. Use `import_path` for files or `import_catalogue`
+for validated data. The Dramatiq adapter in `ghillie.catalogue.import_actor`
+owns broker setup and importer caching and calls `run_sync` in the worker.
+
+Change row matching in `ghillie.catalogue.reconciliation`. Reconcile projects
+before components and flush IDs before matching edges. These routines share the
+caller's session and the counters in `ghillie.catalogue.import_changes`.
+Committing inside a helper would break dry runs. Keep broker and job
+configuration outside this module.
+
 ## Registry synchronization
 
 Catalogue synchronization projects an estate's catalogue components into the

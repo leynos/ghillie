@@ -1,4 +1,10 @@
-"""Coordinate a single catalogue transaction and its synchronous entry points."""
+"""Coordinate a single catalogue transaction and its synchronous entry points.
+
+CatalogueImporter.import_path parses a file before calling import_catalogue.
+The latter owns commit, dry-run rollback and import history. It delegates row
+changes to reconciliation. Synchronous callers such as import_actor use
+run_sync. The importer facade preserves the public imports for applications.
+"""
 
 from __future__ import annotations
 
@@ -30,12 +36,11 @@ if typ.TYPE_CHECKING:
 
     from .models import Catalogue
 
+from .import_changes import CatalogueImportResult, set_if_changed
 from .reconciliation import (
-    CatalogueImportResult,
     ComponentReconciler,
     reconcile_edges,
     reconcile_projects,
-    set_if_changed,
 )
 
 SessionFactory = async_sessionmaker[AsyncSession]

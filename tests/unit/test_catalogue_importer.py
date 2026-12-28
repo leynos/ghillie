@@ -38,10 +38,16 @@ def test_importer_path_annotations_resolve_at_runtime() -> None:
     import_path_hints = typ.get_type_hints(CatalogueImporter.import_path)
     run_sync_hints = typ.get_type_hints(CatalogueImporter.run_sync)
 
-    assert import_path_hints["catalogue_path"] is Path
-    assert import_path_hints["return"] is CatalogueImportResult
-    assert run_sync_hints["catalogue_path"] is Path
-    assert run_sync_hints["return"] is CatalogueImportResult
+    assert import_path_hints["catalogue_path"] is Path, (
+        "import_path should accept a Path"
+    )
+    assert import_path_hints["return"] is CatalogueImportResult, (
+        "import_path should return an import result"
+    )
+    assert run_sync_hints["catalogue_path"] is Path, "run_sync should accept a Path"
+    assert run_sync_hints["return"] is CatalogueImportResult, (
+        "run_sync should return an import result"
+    )
 
 
 def test_importer_populates_and_idempotent(
@@ -584,11 +590,13 @@ def test_importer_keeps_the_estate_description_on_rename(
 
 def test_apply_changes_updates_every_field_before_reporting_change() -> None:
     """An early change must not short-circuit subsequent field assignments."""
-    from ghillie.catalogue.reconciliation import apply_changes
+    from ghillie.catalogue.import_changes import apply_changes
 
     project = ProjectRecord(key="alpha", name="Old", description="Old")
     fields = {"name": "New", "description": None}
-    assert apply_changes(project, fields)
-    assert project.name == "New"
-    assert project.description is None
-    assert not apply_changes(project, fields)
+    assert apply_changes(project, fields), "the first update should report changes"
+    assert project.name == "New", "the first field should be updated"
+    assert project.description is None, "the second field should be cleared"
+    assert not apply_changes(project, fields), (
+        "reapplying identical fields should do nothing"
+    )

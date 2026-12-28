@@ -1,14 +1,19 @@
-"""Reconcile catalogue records within the caller's open transaction."""
+"""Reconcile catalogue records within the caller's open transaction.
+
+The import service calls these helpers in project, component and edge order.
+They update a shared CatalogueImportResult and return indexes for the next
+stage. The caller owns commit and rollback, including dry runs.
+"""
 
 from __future__ import annotations
 
-import dataclasses
 import typing as typ
 
 import msgspec
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
+from .import_changes import CatalogueImportResult, apply_changes, set_if_changed
 from .storage import (
     ComponentEdgeRecord,
     ComponentRecord,
@@ -25,59 +30,6 @@ if typ.TYPE_CHECKING:
     )
 
     from .models import Catalogue, Component, ComponentLink, Project
-
-
-@dataclasses.dataclass(slots=True)
-class CatalogueImportResult:
-    """Summary of a catalogue reconciliation run.
-
-    Parameters
-    ----------
-    estate_key:
-        Slug of the estate processed.
-    commit_sha:
-        Commit SHA used to identify this import attempt.
-    projects_created/updated/deleted, components_created/updated/deleted,
-    repositories_created/updated/deleted, edges_created/updated/deleted:
-        Counters describing reconciliation effects.
-    skipped:
-        True when the commit was already processed for this estate and work was
-        short-circuited.
-
-    """
-
-    estate_key: str
-    commit_sha: str | None
-    projects_created: int = 0
-    projects_updated: int = 0
-    projects_deleted: int = 0
-    components_created: int = 0
-    components_updated: int = 0
-    components_deleted: int = 0
-    repositories_created: int = 0
-    repositories_updated: int = 0
-    repositories_deleted: int = 0
-    edges_created: int = 0
-    edges_updated: int = 0
-    edges_deleted: int = 0
-    skipped: bool = False
-
-
-def set_if_changed(model: object, attr: str, value: object) -> bool:
-    """Update an attribute when the incoming value differs."""
-    current = getattr(model, attr)
-    if current == value:
-        return False
-    setattr(model, attr, value)
-    return True
-
-
-def apply_changes(record: object, fields: cabc.Mapping[str, object]) -> bool:
-    """Apply every field even when an earlier assignment already changed the row."""
-    changed = False
-    for name, value in fields.items():
-        changed |= set_if_changed(record, name, value)
-    return changed
 
 
 def _project_fields(project: Project) -> dict[str, object]:
@@ -98,7 +50,24 @@ async def reconcile_projects(
     catalogue: Catalogue,
     result: CatalogueImportResult,
 ) -> dict[str, ProjectRecord]:
-    """Upsert project rows without fetching their component collections."""
+    """Upsert project rows without fetching their component collections.
+
+    Parameters
+    ----------
+    session:
+        Open session whose transaction the caller completes.
+    estate:
+        Estate whose projects may be removed.
+    catalogue:
+        Validated catalogue with unique component keys.
+    result:
+        Accumulates project creation, update and deletion counts in place.
+
+    Returns
+    -------
+    Surviving project rows keyed by catalogue key.
+
+    """
     rows = await session.scalars(
         select(ProjectRecord).where(ProjectRecord.estate_id == estate.id)
     )
@@ -122,7 +91,16 @@ async def reconcile_projects(
 
 
 class ComponentReconciler:
-    """Share one repository index across all projects in a single import."""
+    """Share one repository index across all projects in a single import.
+
+    Parameters
+    ----------
+    session:
+        Open session whose transaction the caller completes.
+    result:
+        Accumulates component and repository changes counts in place.
+
+    """
 
     def __init__(self, session: AsyncSession, result: CatalogueImportResult) -> None:
         """Keep all mutations inside the importer transaction."""
@@ -136,7 +114,22 @@ class ComponentReconciler:
         estate_id: str,
         catalogue: Catalogue,
     ) -> dict[str, ComponentRecord]:
-        """Prune repositories only after every project's references are known."""
+        """Prune repositories only after every project's references are known.
+
+        Parameters
+        ----------
+        project_index:
+            Flushed project rows by key.
+        estate_id:
+            Scope for checking other estates before deletion.
+        catalogue:
+            Validated catalogue with unique component keys.
+
+        Returns
+        -------
+        Component rows by key. Updates the supplied counters without committing.
+
+        """
         rows = await self.session.scalars(select(RepositoryRecord))
         self.repositories = {row.slug: row for row in rows}
         original = tuple(self.repositories.values())
@@ -221,7 +214,24 @@ def ensure_repository(
     component: Component,
     result: CatalogueImportResult,
 ) -> RepositoryRecord | None:
-    """Upsert a repository for the component; return None when absent."""
+    """Upsert a repository for the component; return None when absent.
+
+    Parameters
+    ----------
+    session:
+        Open session whose transaction the caller completes.
+    repo_index:
+        Mutable mapping from slug to repository row.
+    component:
+        Source of repository metadata.
+    result:
+        Accumulates repository creation and update counts in place.
+
+    Returns
+    -------
+    The shared row, or None for a component without a repository.
+
+    """
     if component.repository is None:
         return None
 
@@ -271,7 +281,18 @@ async def _load_existing_edges(
 
 
 def catalogue_components(catalogue: Catalogue) -> cabc.Iterator[Component]:
-    """Visit components in catalogue order across projects."""
+    """Visit components in catalogue order across projects.
+
+    Parameters
+    ----------
+    catalogue:
+        Validated catalogue with unique component keys.
+
+    Yields
+    ------
+    Each component in declared project and component order.
+
+    """
     for project in catalogue.projects:
         yield from project.components
 
@@ -319,7 +340,20 @@ async def reconcile_edges(
     catalogue: Catalogue,
     result: CatalogueImportResult,
 ) -> None:
-    """Upsert and prune component edges for the current estate."""
+    """Upsert and prune component edges for the current estate.
+
+    Parameters
+    ----------
+    session:
+        Open session whose transaction the caller completes.
+    component_index:
+        Component rows whose IDs are flushed before lookup.
+    catalogue:
+        Validated catalogue with unique component keys.
+    result:
+        Accumulates edge creation, update and deletion counts in place.
+
+    """
     await session.flush()
     component_ids = {component.id for component in component_index.values()}
     if not component_ids:

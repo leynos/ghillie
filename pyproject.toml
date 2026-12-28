@@ -349,6 +349,7 @@ name = "application"
 prefixes = [
     "ghillie.bronze.errors",
     "ghillie.bronze.services",
+    "ghillie.catalogue.import_changes",
     "ghillie.catalogue.import_service",
     "ghillie.catalogue.reconciliation",
     "ghillie.catalogue.loader",
