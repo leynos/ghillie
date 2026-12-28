@@ -271,7 +271,7 @@ Keep `Path` and `CatalogueImportResult` available at runtime for callers that
 inspect `import_path` and `run_sync` with `get_type_hints`. The regression test
 `test_importer_path_annotations_resolve_at_runtime` checks both entry points.
 
-The watcher enqueues `import_catalogue_job`. It caches the importer built by
+The watcher enqueues `import_catalogue_job`. The actor caches the importer from
 `build_importer_from_url` by database URL, estate key and estate name.
 Configure Dramatiq before registration. Without a broker, the actor permits a
 stub only under pytest or when `GHILLIE_ALLOW_STUB_BROKER` is set to `1`,
