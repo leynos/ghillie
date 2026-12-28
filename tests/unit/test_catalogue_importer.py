@@ -260,16 +260,24 @@ async def _assert_retained_dependency(
     """Check the surviving rows and the direction and kind of the updated edge."""
     async with session_factory() as session:
         projects = await session.scalars(select(ProjectRecord.key))
-        assert projects.all() == ["alpha"]
+        assert projects.all() == ["alpha"], "only alpha should survive"
         rows = await session.scalars(select(ComponentRecord))
         components = {row.key: row.id for row in rows}
-        assert components.keys() == {"alpha-api", "alpha-worker"}
+        assert components.keys() == {"alpha-api", "alpha-worker"}, (
+            "both alpha components should survive"
+        )
         edges = await session.scalars(select(ComponentEdgeRecord))
         edge = edges.one()
-        assert edge.from_component_id == components["alpha-api"]
-        assert edge.to_component_id == components["alpha-worker"]
-        assert edge.relationship_type == "depends_on"
-        assert edge.kind == "dev"
+        assert edge.from_component_id == components["alpha-api"], (
+            "the API should remain the source"
+        )
+        assert edge.to_component_id == components["alpha-worker"], (
+            "the worker should remain the target"
+        )
+        assert edge.relationship_type == "depends_on", (
+            "only the dependency should survive"
+        )
+        assert edge.kind == "dev", "the dependency should change to dev"
 
 
 def test_importer_prunes_project_and_edge(
@@ -320,16 +328,20 @@ projects:
     )
 
     first = asyncio.run(importer.import_path(initial, commit_sha="v1"))
-    assert first.projects_created == 2
-    assert first.edges_created == 2
-    assert _count_rows(session_factory) == (2, 3, 2, 0)
+    assert first.projects_created == 2, "both projects should be inserted"
+    assert first.edges_created == 2, "both relationships should be inserted"
+    assert _count_rows(session_factory) == (2, 3, 2, 0), (
+        "expected two projects, three components, two edges and no repositories"
+    )
 
     second = asyncio.run(importer.import_path(updated, commit_sha="v2"))
-    assert not second.skipped
-    assert second.projects_deleted == 1
-    assert second.edges_updated == 1
-    assert second.edges_deleted == 1
-    assert _count_rows(session_factory) == (1, 2, 1, 0)
+    assert not second.skipped, "the revised catalogue should be imported"
+    assert second.projects_deleted == 1, "only beta should be deleted"
+    assert second.edges_updated == 1, "only the dependency kind should change"
+    assert second.edges_deleted == 1, "only the event edge should be deleted"
+    assert _count_rows(session_factory) == (1, 2, 1, 0), (
+        "expected one project, two components, one edge and no repositories"
+    )
     asyncio.run(_assert_retained_dependency(session_factory))
 
 
@@ -706,10 +718,22 @@ async def test_repeat_import_does_not_load_project_components(
         result = await importer.import_path(path, commit_sha="second")
     finally:
         event.remove(Session, "do_orm_execute", record_load)
-    assert not any("ProjectRecord.components" in path_name for path_name in loads)
-    assert not result.skipped
-    assert result.projects_created == result.projects_deleted == 0
-    assert result.components_created == result.components_deleted == 0
-    assert result.edges_created == result.edges_deleted == 0
-    assert any(" from components " in f" {statement} " for statement in selects)
-    assert any(" from component_edges " in f" {statement} " for statement in selects)
+    assert not any("ProjectRecord.components" in path_name for path_name in loads), (
+        "repeat import should avoid the project components relationship"
+    )
+    assert not result.skipped, "a new revision should be reconciled"
+    assert result.projects_created == result.projects_deleted == 0, (
+        "repeat import should preserve all projects"
+    )
+    assert result.components_created == result.components_deleted == 0, (
+        "repeat import should preserve all components"
+    )
+    assert result.edges_created == result.edges_deleted == 0, (
+        "repeat import should preserve all edges"
+    )
+    assert any(" from components " in f" {statement} " for statement in selects), (
+        "component reconciliation should query components"
+    )
+    assert any(" from component_edges " in f" {statement} " for statement in selects), (
+        "edge reconciliation should query component edges"
+    )
