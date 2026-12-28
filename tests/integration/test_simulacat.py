@@ -54,6 +54,7 @@ def _seed(issue_count: int) -> dict[str, object]:
     recent = (_SINCE + dt.timedelta(days=1)).isoformat()
     return {
         "organizations": [{"login": _REPO.owner}],
+        "users": [{"login": "ada", "organizations": []}],
         "repositories": [{"owner": _REPO.owner, "name": _REPO.name}],
         "branches": [{**coords, "name": "main"}],
         "refs": [{**coords, "qualifiedName": "main", "object": {"sha": "tip"}}],
