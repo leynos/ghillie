@@ -116,7 +116,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: leynos/simulacat
-          ref: b5b63702df58e9c05bcd4c07e452da4400ccc90e
+          ref: 37a5160ae823de7ae0238c616240f4b0c1a18821
           path: .simulation/python
           persist-credentials: false
 
