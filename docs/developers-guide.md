@@ -1296,10 +1296,37 @@ growth. Retain the 400-setup budget based on Phlump's 2,100-reset comparison. A
 separate disposable PostgreSQL run passed 37 tests with one skip. Use that tier
 to assess overlapping writers.
 
-To reproduce, start with a new cache directory and a short private temporary
-path. Set `WORKER_TRACE` to a different file for each run. Repeat the offline
-command with eight workers for the stress case. The trace includes the PID,
-time, RSS, heap and array-buffer usage at startup, sampling and exit.
+The table predates the additional fixture-disposal and live peer regression.
+Use candidate revision `83ec716fdb1301824b9e4924e0f9cd7c52b53bd8` for the same
+test inventory. Set `BASELINE` to the path of a separate worktree at
+`b3b937b176577fa9ebe22dc4aff21a46a9d30cab`. In its checkout, export the
+absolute trace preload path before switching to a separate baseline worktree.
+The baseline has no preload of its own. Use a short private temporary directory
+on a filesystem with Unix sockets, and leave the candidate checkout in place
+for both runs.
+
+```bash
+export TMPDIR=$(mktemp -d /dev/shm/db.XXXXXX)
+export NODE_OPTIONS="--require=$PWD/tests/worker_memory.cjs"
+export GHILLIE_TEST_DB=pglite
+baseline=b3b937b176577fa9ebe22dc4aff21a46a9d30cab
+(
+  set -e
+  cd "$BASELINE"
+  test "$(git rev-parse HEAD)" = "$baseline"
+  uv sync --locked --group dev --python 3.14
+  WORKER_TRACE="$TMPDIR/base.jsonl" taskset -c 0-15 .venv/bin/python -m pytest -q -n 4
+)
+```
+
+Use pytest's elapsed seconds for timing. Count distinct process IDs and exit
+records in each trace. Take the maximum `rss` and `heapUsed` across the
+samples, including the start and exit records.
+
+For the candidate, start with a new cache directory and a short private
+temporary path. Set `WORKER_TRACE` to a different file for each run. Repeat the
+offline command with eight workers for the stress case. The trace includes the
+PID, time, RSS, heap and array-buffer usage at startup, sampling and exit.
 
 ```bash
 export GHILLIE_TEST_DB=pglite
