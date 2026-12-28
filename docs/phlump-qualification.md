@@ -19,7 +19,7 @@ Phlump retains the `py-pglite` distribution name and `py_pglite` imports.
 | [Provisioning](https://github.com/leynos/phlump/pull/7)           | Pinned runtime                                                                    | Verified modules, offline misses and concurrent installation    |
 | [Worker lifetime](https://github.com/leynos/phlump/pull/8)        | Conformance and provisioning                                                      | Schema resets, peer survival and planned replacement            |
 | [Ghillie](https://github.com/leynos/ghillie/pull/275)             | Worker lifetime and [worker fixtures](https://github.com/leynos/ghillie/pull/265) | Strict xdist, schema reconstruction and external PostgreSQL     |
-| [Episodic](https://github.com/leynos/episodic/issues/507)         | Worker lifetime                                                                   | Wire parity, Alembic migrations, subprocess and live PostgreSQL |
+| [Episodic](https://github.com/leynos/episodic/pull/508)           | Worker lifetime                                                                   | Wire parity, Alembic migrations, subprocess and live PostgreSQL |
 
 The two consumer changes can land independently after the common prerequisites.
 Keep this tracker open until the reviewed baseline and both consumer
@@ -56,10 +56,16 @@ strict run passed 1,763 tests with 19 skips. All 22 processes exited. In 401
 setups the worker recycled once and peak resident memory reached 1,129,574,400
 bytes. The separate PostgreSQL run passed 37 tests with one skip.
 
-Episodic retains its original fragmented-frame and large-value regressions. The
-staged server must be absent during the final strict run. Check the generated
-entrypoint, package receipt and resolved Git commit alongside the full suite
-and dedicated PostgreSQL tier.
+[Episodic](https://github.com/leynos/episodic/pull/508) removed its staged
+server after parity testing. Its strict run passed 3,249 tests with 16 skips,
+94 snapshots and one existing unawaited-coroutine warning. A two-worker subset
+passed 20 tests. Keep the full suite at one worker until it has equivalent
+parallel evidence. The PostgreSQL tier passed 23 tests.
+
+The baseline hit two workflow-test failures because act 0.2.84 rejected the
+artefact action's `mime_type` input. The qualification runs used
+[a scoped build of act](https://github.com/nektos/act/pull/6115) at
+`2834267ec10b259fceca9b1e0e51213b928affea` on the test process path.
 
 Keep npm for provisioning and Node.js for serving. In the optional
 [comparison](https://github.com/leynos/phlump/pull/10), both Node.js pairs
