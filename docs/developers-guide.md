@@ -1271,17 +1271,17 @@ guarantee isolated temporary tables.
 On a shared Linux host with 32 logical CPUs, Python 3.14.10 and Node 26.13.0,
 the following runs used CPU affinity 0–15. The baseline was Ghillie `b3b937b1`.
 The shared-worker runs pinned Phlump
-`6c7e3b4459c63c447247dab46899ed1aef739b02`. Peak values are bytes per Node
+`22aa47d51916cb952c24fae9819002f6441936af`. Peak values are bytes per Node
 process, sampled periodically. The elapsed times are individual pytest runs.
 Host contention varied, so these runs cannot establish a speedup.
 
 | Run            | Workers | Seconds | Starts / exits | Peak RSS  | Peak JS heap |
 | -------------- | ------: | ------: | -------------: | --------: | -----------: |
 | Baseline       | 4       | 164.99  | 4 / 4          | 799166464 | 85252472     |
-| Cold cache     | 4       | 72.95   | 8 / 8          | 768016384 | 51495440     |
-| Warm online    | 4       | 72.87   | 8 / 8          | 787259392 | 47210736     |
-| Warm offline   | 4       | 75.39   | 8 / 8          | 768634880 | 47951368     |
-| Offline stress | 8       | 58.29   | 12 / 12        | 769441792 | 47621200     |
+| Cold cache     | 4       | 82.10   | 8 / 8          | 769257472 | 72236056     |
+| Warm online    | 4       | 82.27   | 8 / 8          | 767410176 | 54624672     |
+| Warm offline   | 4       | 92.85   | 8 / 8          | 749281280 | 52685888     |
+| Offline stress | 8       | 57.43   | 12 / 12        | 766664704 | 51635464     |
 
 The baseline passed 1,762 tests. All four candidate runs passed 1,764 and
 skipped 19. All 36 processes exited without a reconnect failure or fallback.
@@ -1291,8 +1291,8 @@ health check at 1.11 seconds. A fresh run passed without changing the check.
 
 The separate 401-setup run used fresh event loops, schema reconstruction and
 large Unicode values. It recorded two starts and two exits, one planned recycle
-and no crashes. Peak RSS reached 1,107,836,928 bytes. The peak JavaScript heap
-was 63,270,304 bytes. This short suite alone cannot rule out longer-term
+and no crashes. Peak RSS reached 1,106,698,240 bytes. The peak JavaScript heap
+was 62,820,240 bytes. This short suite alone cannot rule out longer-term
 growth. Retain the 400-setup budget based on Phlump's 2,100-reset comparison. A
 separate disposable PostgreSQL run passed 37 tests with one skip. Use that tier
 to assess overlapping writers.
