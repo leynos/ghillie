@@ -1,4 +1,12 @@
-"""Exercise Ghillie's real activity queries against a seeded loopback server."""
+"""Validate activity ingestion and catalogue sync against pinned Simulacat.
+
+The activity scenario checks pagination, cursor replay, watermarks, pull
+metadata, default-branch ancestry and documentation paths. The catalogue
+scenario checks incremental Bronze writes and preservation of manual opt-outs.
+Both exercise the ``ghillie.github`` GraphQL client and ingestion worker with
+``ghillie.bronze`` and ``tests.unit.estate_test_helpers``. CI builds the pinned
+Simulacat revisions in ``.github/workflows/ci.yml`` for the loopback server.
+"""
 
 from __future__ import annotations
 
@@ -48,31 +56,92 @@ _REPO = RepositoryInfo(
 )
 
 
+def _seed_commits(coords: dict[str, str], recent: str) -> list[dict[str, object]]:
+    """Include default-branch history, an exact cutoff and a side-branch orphan."""
+    return [
+        {
+            **coords,
+            "sha": "tip",
+            "parents": [{"sha": "guide"}],
+            "commit": {"committer": {"date": recent}},
+            "files": [{"filename": "docs-old/guide.md"}],
+        },
+        {
+            **coords,
+            "sha": "guide",
+            "parents": [{"sha": "boundary"}],
+            "commit": {"committer": {"date": recent}},
+            "files": [{"filename": "docs/guide.md"}],
+        },
+        {
+            **coords,
+            "sha": "boundary",
+            "commit": {"committer": {"date": _SINCE.isoformat()}},
+            "files": [{"filename": "docs/boundary.md"}],
+        },
+        {
+            **coords,
+            "sha": "orphan",
+            "commit": {
+                "committer": {"date": (_SINCE + dt.timedelta(days=2)).isoformat()}
+            },
+            "files": [{"filename": "docs/orphan.md"}],
+        },
+    ]
+
+
+def _seed_pull_requests(coords: dict[str, str], recent: str) -> list[dict[str, object]]:
+    """Include draft, non-draft and exact-watermark pull requests."""
+    return [
+        {
+            **coords,
+            "id": 102,
+            "number": 102,
+            "title": "Old guide",
+            "updated_at": _SINCE.isoformat(),
+            "draft": False,
+            "base": {"ref": "main", "sha": "tip"},
+            "head": {"ref": "old", "sha": "boundary"},
+        },
+        {
+            **coords,
+            "id": 103,
+            "number": 103,
+            "title": "Update guide",
+            "user": {"login": "ada"},
+            "labels": [{"name": "docs"}],
+            "updated_at": recent,
+            "draft": True,
+            "base": {"ref": "main", "sha": "tip"},
+            "head": {"ref": "work", "sha": "guide"},
+        },
+        {
+            **coords,
+            "id": 104,
+            "number": 104,
+            "title": "Review guide",
+            "updated_at": (_SINCE + dt.timedelta(days=1, hours=1)).isoformat(),
+            "draft": False,
+            "base": {"ref": "main", "sha": "tip"},
+            "head": {"ref": "review", "sha": "guide"},
+        },
+    ]
+
+
 def _seed(issue_count: int) -> dict[str, object]:
-    """Put the cutoff first in storage to expose incorrect ordering."""
+    """Put cutoffs and an orphan in storage to expose incorrect filtering."""
     coords = {"owner": _REPO.owner, "repo": _REPO.name}
     recent = (_SINCE + dt.timedelta(days=1)).isoformat()
     return {
         "organizations": [{"login": _REPO.owner}],
         "users": [{"login": "ada", "organizations": []}],
         "repositories": [{"owner": _REPO.owner, "name": _REPO.name}],
-        "branches": [{**coords, "name": "main"}],
-        "refs": [{**coords, "qualifiedName": "main", "object": {"sha": "tip"}}],
-        "commits": [
-            {
-                **coords,
-                "sha": "tip",
-                "parents": [{"sha": "guide"}],
-                "commit": {"committer": {"date": recent}},
-                "files": [{"filename": "docs-old/guide.md"}],
-            },
-            {
-                **coords,
-                "sha": "guide",
-                "commit": {"committer": {"date": recent}},
-                "files": [{"filename": "docs/guide.md"}],
-            },
+        "branches": [{**coords, "name": "main"}, {**coords, "name": "side"}],
+        "refs": [
+            {**coords, "qualifiedName": "main", "object": {"sha": "tip"}},
+            {**coords, "qualifiedName": "side", "object": {"sha": "orphan"}},
         ],
+        "commits": _seed_commits(coords, recent),
         "issues": [
             {
                 **coords,
@@ -83,20 +152,7 @@ def _seed(issue_count: int) -> dict[str, object]:
             }
             for offset in range(issue_count)
         ],
-        "pullRequests": [
-            {
-                **coords,
-                "id": 103,
-                "number": 103,
-                "title": "Update guide",
-                "user": {"login": "ada"},
-                "labels": [{"name": "docs"}],
-                "updated_at": recent,
-                "draft": True,
-                "base": {"ref": "main", "sha": "tip"},
-                "head": {"ref": "work", "sha": "guide"},
-            }
-        ],
+        "pullRequests": _seed_pull_requests(coords, recent),
     }
 
 
@@ -154,10 +210,11 @@ async def test_github_activity_connections(
             _REPO, since=_SINCE, documentation_paths=_REPO.documentation_paths
         )
     ]
-    assert [item.source_event_id for item in pulls] == ["103"]
-    assert pulls[0].payload["author_login"] == "ada"
-    assert pulls[0].payload["labels"] == ["docs"]
-    assert pulls[0].payload["is_draft"] is True
+    assert [item.source_event_id for item in pulls] == ["104", "103"]
+    assert pulls[0].payload["is_draft"] is False
+    assert pulls[1].payload["author_login"] == "ada"
+    assert pulls[1].payload["labels"] == ["docs"]
+    assert pulls[1].payload["is_draft"] is True
     assert [item.source_event_id for item in commits] == ["tip", "guide"]
     assert [item.source_event_id for item in docs] == ["guide:docs"]
 
@@ -219,11 +276,11 @@ async def _check_persisted_activity(
     assert first == GitHubIngestionResult(
         repo_slug=repo.slug,
         commits_ingested=2,
-        pull_requests_ingested=1,
+        pull_requests_ingested=2,
         issues_ingested=1,
         doc_changes_ingested=1,
     )
     assert await worker.ingest_repository(repo) == GitHubIngestionResult(
         repo_slug=repo.slug
     )
-    assert await count_rows(session_factory, RawEvent) == 5
+    assert await count_rows(session_factory, RawEvent) == 6

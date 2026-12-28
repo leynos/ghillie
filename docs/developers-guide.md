@@ -1380,9 +1380,18 @@ environment available, run the following from the Ghillie root.
 ```
 
 The test starts a loopback listener with synthetic data. It checks page-two
-cursor replay, the update watermark, pull request metadata, commit ancestry,
-and documentation path boundaries. A second scenario imports two catalogue
-revisions, syncs the registry, verifies that a second poll adds no Bronze rows
-and confirms that another sync preserves a manual opt-out. Both scenarios skip
-when `GHILLIE_SIMULACAT_CORE` is unset. A configured runner that cannot start
-fails the test.
+cursor replay, exact update watermarks for issues, pull requests, commits and
+documentation changes, draft and non-draft pull requests, default-branch
+ancestry against an orphan commit, and documentation path boundaries. A second
+scenario imports two catalogue revisions, syncs the registry, verifies that a
+second poll adds no Bronze rows and confirms that another sync preserves a
+manual opt-out. Both scenarios skip when `GHILLIE_SIMULACAT_CORE` is unset. A
+configured runner that cannot start fails the test.
+
+The bounded Hypothesis tests in
+`tests/unit/test_simulacat_ingestion_properties.py` vary issue counts, page
+sizes, watermarks and replay cursors through the production GraphQL client.
+They also check that repeated ingestion persists each source event once, and
+that catalogue revisions preserve the operator's last ingestion toggle. These
+properties use a fake HTTP transport or isolated SQLite storage, so they run
+without a Simulacat listener.
