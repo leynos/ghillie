@@ -7,7 +7,7 @@ migrations and persistence are outside this change.
 ## Candidate and dependency order
 
 The common candidate is
-[Phlump commit `f23d35e`](https://github.com/leynos/phlump/commit/f23d35eb2a38f6a29eb482f2f1bd4e8a6316da38).
+[Phlump commit `22aa47d`](https://github.com/leynos/phlump/commit/22aa47d51916cb952c24fae9819002f6441936af).
 Check the resolved commit in both `uv.lock` files before comparing results.
 Repeat qualification when changing the pin, including after review fixes.
 Phlump retains the `py-pglite` distribution name and `py_pglite` imports.
@@ -50,28 +50,33 @@ cannot demonstrate parity.
 ## Evidence for the common candidate
 
 The
-[Ghillie measurements](developers-guide.md#worker-qualification-measurements)
-cover four workers with an empty cache, four offline and eight offline. Each
-strict run passed 1,763 tests with 19 skips. All 22 processes exited. In 401
-setups the worker recycled once and peak resident memory reached 1,129,574,400
-bytes. The separate PostgreSQL run passed 37 tests with one skip.
+[Ghillie measurements](developers-guide.md#worker-qualification-measurements) at
+[db026d5](https://github.com/leynos/ghillie/commit/db026d58d5b871b3de0a2de5bad0f1e2a918d66d)
+cover four workers with cold, warm online and warm offline caches, then eight
+offline. Each strict run passed 1,764 tests with 19 skips. All 36 processes
+exited. In 401 setups the worker recycled once and peak resident memory reached
+1,106,698,240 bytes. The separate PostgreSQL run passed 37 tests with one skip.
 
-[Episodic](https://github.com/leynos/episodic/pull/508) removed its staged
-server after parity testing. Its strict run passed 3,249 tests with 16 skips,
-94 snapshots and one existing unawaited-coroutine warning. A two-worker subset
-passed 20 tests. Keep the full suite at one worker until it has equivalent
-parallel evidence. The PostgreSQL tier passed 23 tests.
+[Episodic](https://github.com/leynos/episodic/commit/6c22d48dd3b755221b2d35d4b6505fdcc7e39013)
+removed its staged server after parity testing. Its strict run passed 3,252
+tests with 18 skips, 94 snapshots and one existing unawaited-coroutine warning.
+A two-worker subset passed 25 tests. Keep the full suite at one worker until it
+has equivalent parallel evidence. The PostgreSQL tier passed 23 tests. A
+separate cache check confirmed that JSON arrays, null, numbers and strings
+produce `ProvisioningError` and leave the invalid receipt intact for diagnosis.
 
 The baseline hit two workflow-test failures because act 0.2.84 rejected the
-artefact action's `mime_type` input. The qualification runs used
+artefact action's `mime_type` input. Both passed in the earlier strict run using
 [a scoped build of act](https://github.com/nektos/act/pull/6115) at
-`2834267ec10b259fceca9b1e0e51213b928affea` on the test process path.
+`2834267ec10b259fceca9b1e0e51213b928affea`. The final local run skipped both
+because the rootless Podman socket was unavailable.
 
 Keep npm for provisioning and Node.js for serving. In the optional
-[comparison](https://github.com/leynos/phlump/pull/10), both Node.js pairs
-passed 57 checks with four expected failures. The Bun server admitted only 31
-of 32 immediate clients on both Unix and TCP and used more memory. Faster
-installation alone did not reduce end-to-end time.
+[comparison](https://github.com/leynos/phlump/pull/10), measured at Phlump
+`f23d35eb2a38f6a29eb482f2f1bd4e8a6316da38`, both Node.js pairs passed 57 checks
+with four expected failures. The Bun server admitted only 31 of 32 immediate
+clients on both Unix and TCP and used more memory. Faster installation alone
+did not reduce end-to-end time.
 
 ## Interpretation
 
