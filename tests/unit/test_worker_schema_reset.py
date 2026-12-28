@@ -16,18 +16,18 @@ from tests import conftest, worker_database
 
 
 @pytest.mark.asyncio
-@settings(max_examples=5, deadline=None)
-@given(
-    batches=st.lists(
-        st.lists(st.integers(-100, 100), max_size=4), min_size=1, max_size=3
-    )
-)
+# Bound work per pytest item while always exercising the longest history.
+@pytest.mark.parametrize("batch_count", [1, 2, 3])
+@settings(max_examples=2, deadline=None)
+@given(data=st.data())
 async def test_worker_reuses_server_across_committed_batches(
-    worker_pglite_url: str | None, batches: list[list[int]]
+    worker_pglite_url: str | None, batch_count: int, data: st.DataObject
 ) -> None:
     """A reset removes committed tables, even after empty and repeated writes."""
     if worker_pglite_url is None:
         pytest.skip("this test needs an isolated PGlite listener")
+    batch = st.lists(st.integers(-100, 100), max_size=4)
+    batches = data.draw(st.lists(batch, min_size=batch_count, max_size=batch_count))
     engine = worker_database.local_engine(worker_pglite_url)
     try:
         await conftest._reset_postgres(engine)
