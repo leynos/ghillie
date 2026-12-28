@@ -1271,39 +1271,40 @@ guarantee isolated temporary tables.
 On a shared Linux host with 32 logical CPUs, Python 3.14.10 and Node 26.13.0,
 the following runs used CPU affinity 0–15. The baseline was Ghillie `b3b937b1`.
 The shared-worker runs pinned Phlump
-`f23d35eb2a38f6a29eb482f2f1bd4e8a6316da38`. Peak values are bytes per Node
+`6c7e3b4459c63c447247dab46899ed1aef739b02`. Peak values are bytes per Node
 process, sampled periodically. The elapsed times are individual pytest runs.
 Host contention varied, so these runs cannot establish a speedup.
 
 | Run            | Workers | Seconds | Starts / exits | Peak RSS  | Peak JS heap |
 | -------------- | ------: | ------: | -------------: | --------: | -----------: |
 | Baseline       | 4       | 164.99  | 4 / 4          | 799166464 | 85252472     |
-| Cold cache     | 4       | 92.58   | 6 / 6          | 768626688 | 56756800     |
-| Offline        | 4       | 105.75  | 6 / 6          | 765915136 | 55337144     |
-| Offline stress | 8       | 79.60   | 10 / 10        | 754835456 | 76793448     |
+| Cold cache     | 4       | 72.95   | 8 / 8          | 768016384 | 51495440     |
+| Warm online    | 4       | 72.87   | 8 / 8          | 787259392 | 47210736     |
+| Warm offline   | 4       | 75.39   | 8 / 8          | 768634880 | 47951368     |
+| Offline stress | 8       | 58.29   | 12 / 12        | 769441792 | 47621200     |
 
-The baseline passed 1,762 tests. Each candidate run passed 1,763 and skipped
-19, with no reconnect errors or fallback. The extra test starts a private
-worker and replaces it after two leases, accounting for two extra processes. An
-earlier cold run failed the CLI property test's input generation health check
-at 1.11 seconds. A fresh cold run passed without changing that check.
+The baseline passed 1,762 tests. All four candidate runs passed 1,764 and
+skipped 19. All 36 processes exited without a reconnect failure or fallback.
+The two additional tests start a worker and its replacement, then two live
+peers. An earlier cold run failed the CLI property test's input generation
+health check at 1.11 seconds. A fresh run passed without changing the check.
 
 The separate 401-setup run used fresh event loops, schema reconstruction and
 large Unicode values. It recorded two starts and two exits, one planned recycle
-and no crashes. Peak RSS reached 1,129,574,400 bytes. The peak JavaScript heap
-was 65,473,664 bytes. This short suite alone cannot rule out longer-term
+and no crashes. Peak RSS reached 1,107,836,928 bytes. The peak JavaScript heap
+was 63,270,304 bytes. This short suite alone cannot rule out longer-term
 growth. Retain the 400-setup budget based on Phlump's 2,100-reset comparison. A
 separate disposable PostgreSQL run passed 37 tests with one skip. Use that tier
 to assess overlapping writers.
 
-The table predates the additional fixture-disposal and live peer regression.
-Use candidate revision `83ec716fdb1301824b9e4924e0f9cd7c52b53bd8` for the same
-test inventory. Set `BASELINE` to the path of a separate worktree at
-`b3b937b176577fa9ebe22dc4aff21a46a9d30cab`. In its checkout, export the
-absolute trace preload path before switching to a separate baseline worktree.
-The baseline has no preload of its own. Use a short private temporary directory
-on a filesystem with Unix sockets, and leave the candidate checkout in place
-for both runs.
+For the candidate, use the tests at Ghillie revision
+`1229dac53af367fe5eaa548de0a5b7e3c96cc916` with the Phlump pin above. Use the
+matching lockfile from this change. Set `BASELINE` to the path of a separate
+worktree at `b3b937b176577fa9ebe22dc4aff21a46a9d30cab`. In the candidate
+checkout, export the absolute trace preload path before switching to a separate
+baseline worktree. The baseline has no preload of its own. Use a short private
+temporary directory on a filesystem with Unix sockets, and leave the candidate
+checkout in place for both runs.
 
 ```bash
 export TMPDIR=$(mktemp -d /dev/shm/db.XXXXXX)
@@ -1332,9 +1333,12 @@ PID, time, RSS, heap and array-buffer usage at startup, sampling and exit.
 export GHILLIE_TEST_DB=pglite
 export PY_PGLITE_CACHE_DIR="$PWD/.uv-cache/qualification"
 export NODE_OPTIONS="--require=$PWD/tests/worker_memory.cjs"
+unset GHILLIE_PGLITE_OFFLINE
 WORKER_TRACE="$TMPDIR/cold.jsonl" taskset -c 0-15 uv run pytest -n 4 -q
+WORKER_TRACE="$TMPDIR/online.jsonl" taskset -c 0-15 uv run pytest -n 4 -q
 export GHILLIE_PGLITE_OFFLINE=1
-WORKER_TRACE="$TMPDIR/warm.jsonl" taskset -c 0-15 uv run pytest -n 4 -q
+WORKER_TRACE="$TMPDIR/offline.jsonl" taskset -c 0-15 uv run pytest -n 4 -q
+WORKER_TRACE="$TMPDIR/stress.jsonl" taskset -c 0-15 uv run pytest -n 8 -q
 WORKER_TRACE="$TMPDIR/reset.jsonl" uv run python -m tests.unit.test_worker_recycling
 ```
 
