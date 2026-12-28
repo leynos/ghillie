@@ -267,6 +267,27 @@ caller's session and the counters in `ghillie.catalogue.import_changes`.
 Committing inside a helper would break dry runs. Keep broker and job
 configuration outside this module.
 
+Hecate places `import_service`, `reconciliation` and `import_changes` in
+`application`. Keep the watcher and `import_actor` in `inbound_adapter`. The
+`importer` re-export belongs in `package_facade`, after the specific module
+prefixes. Keep `Path` and `CatalogueImportResult` available at runtime for
+callers that inspect `import_path` and `run_sync` with `get_type_hints`.
+
+The watcher enqueues `import_catalogue_job`. It caches the importer built by
+`build_importer_from_url` by database URL, estate key and estate name.
+Configure Dramatiq before registration. Without a broker, the actor permits a
+stub only under pytest or when `GHILLIE_ALLOW_STUB_BROKER` is set to `1`,
+`true` or `yes`. See the
+[catalogue import instructions](users-guide.md#importing-a-catalogue-into-the-database).
+
+`reconcile_projects` returns the project index. Pass it to
+`ComponentReconciler.reconcile`, which uses `ensure_repository` and keeps
+repositories referenced by other estates. `reconcile_edges` consumes the
+component index and walks `catalogue_components`. Use `set_if_changed` for a
+single field and `apply_changes` for all the fields on a row. The importer
+reports changed rows once in `CatalogueImportResult`. A repeat commit SHA is
+skipped only for the same estate.
+
 ## Registry synchronization
 
 Catalogue synchronization projects an estate's catalogue components into the

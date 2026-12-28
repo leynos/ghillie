@@ -4,6 +4,10 @@ CatalogueImporter.import_path parses a file before calling import_catalogue.
 The latter owns commit, dry-run rollback and import history. It delegates row
 changes to reconciliation. Synchronous callers such as import_actor use
 run_sync. The importer facade preserves the public imports for applications.
+
+build_importer_from_url constructs an importer for a database URL. A supplied
+commit SHA identifies a revision within one estate, so a second estate can
+import the same commit independently.
 """
 
 from __future__ import annotations

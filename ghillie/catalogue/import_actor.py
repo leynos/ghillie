@@ -3,6 +3,10 @@
 Worker jobs resolve a cached CatalogueImporter from import_service and pass
 the path and revision to its synchronous entry point. Keep broker setup here
 so that reconciliation can run without an actor or a worker process.
+
+The catalogue watcher enqueues import_catalogue_job. Without a configured
+broker, registration fails unless pytest is detected or local stub use is
+explicitly enabled with GHILLIE_ALLOW_STUB_BROKER.
 """
 
 from __future__ import annotations

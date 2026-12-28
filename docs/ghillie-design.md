@@ -229,7 +229,9 @@ correctly, regardless of the underlying compliance check that generated it.
 
 ### 3.4 Estate catalogue constraints (Step 1.1)
 
-The public `ghillie.catalogue.importer` module re-exports the import API.
+The public `ghillie.catalogue.importer` module re-exports the import API. See
+the [importer boundaries](developers-guide.md#catalogue-importer) and
+[import instructions](users-guide.md#importing-a-catalogue-into-the-database).
 `import_service` owns transactions and idempotency, `reconciliation` applies
 changes using the field helpers and counters in `import_changes`, and
 `import_actor` owns Dramatiq registration and worker caching. The watcher
