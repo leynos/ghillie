@@ -51,11 +51,11 @@ cannot demonstrate parity.
 
 The
 [Ghillie measurements](developers-guide.md#worker-qualification-measurements) at
-[db026d5](https://github.com/leynos/ghillie/commit/db026d58d5b871b3de0a2de5bad0f1e2a918d66d)
+[08be194](https://github.com/leynos/ghillie/commit/08be1947fe3d0534a866069339088f4681841b6b)
 cover four workers with cold, warm online and warm offline caches, then eight
-offline. Each strict run passed 1,764 tests with 19 skips. All 36 processes
+offline. Each strict run passed 1,768 tests with 19 skips. All 53 processes
 exited. In 401 setups the worker recycled once and peak resident memory reached
-1,106,698,240 bytes. The separate PostgreSQL run passed 37 tests with one skip.
+1,094,766,592 bytes. The separate PostgreSQL run passed 39 tests with one skip.
 
 [Episodic](https://github.com/leynos/episodic/commit/6c22d48dd3b755221b2d35d4b6505fdcc7e39013)
 removed its staged server after parity testing. Its strict run passed 3,252
