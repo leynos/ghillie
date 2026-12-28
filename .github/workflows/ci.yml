@@ -124,7 +124,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: leynos/simulacat-core
-          ref: 5d8e98670282d0a41539d2a2ee68e0ed0ca60013
+          ref: 1734f2683af466309cbe50c565633540e672d26f
           path: .simulation/core
           persist-credentials: false
 
