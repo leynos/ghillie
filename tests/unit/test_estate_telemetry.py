@@ -1,6 +1,7 @@
 """Check the exported estate signals without contacting an OTLP collector."""
 
 import asyncio
+import types
 import typing as typ
 from http import HTTPStatus
 from unittest import mock
@@ -15,8 +16,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from ghillie import telemetry
 from ghillie.api.app import AppDependencies, create_app
+from ghillie.api.estate.observability import EstateOutcomeMiddleware
 from ghillie.api.factory import build_estate_service
 from ghillie.estate.errors import StorageUnavailableError
+from ghillie.estate.observability import MutationOutcome, MutationRecorder
 from ghillie.estate.ports import EstateManagement
 from ghillie.registry import sync as sync_module
 from ghillie.registry.errors import RegistrySyncError
@@ -177,6 +180,55 @@ def _assert_estate_series(
             "the operation should contribute exactly one observation"
         )
         assert duration.sum > 0, "measured work should have positive elapsed time"
+
+
+@pytest.mark.asyncio
+async def test_http_duration_reaches_sdk_histogram(
+    signals: tuple[InMemoryMetricReader, InMemorySpanExporter],
+) -> None:
+    """The production HTTP middleware exports its measured interval."""
+    reader, _ = signals
+    middleware = EstateOutcomeMiddleware(clock=iter((10.0, 10.375)).__next__)
+    request = typ.cast(
+        "typ.Any",
+        types.SimpleNamespace(
+            uri_template="/estates", path="/estates", context=types.SimpleNamespace()
+        ),
+    )
+    response = typ.cast("typ.Any", types.SimpleNamespace(status_code=200))
+
+    await middleware.process_request(request, response)
+    await middleware.process_response(request, response, None, req_succeeded=True)
+
+    [point] = _points(reader, "ghillie.estate.http.duration")
+    assert point.attributes == {
+        "operation": "list_estates",
+        "outcome": "succeeded",
+        "status_class": "2xx",
+    }
+    assert point.count == 1
+    assert point.sum == pytest.approx(0.375)
+
+
+def test_mutation_duration_reaches_sdk_histogram(
+    signals: tuple[InMemoryMetricReader, InMemorySpanExporter],
+) -> None:
+    """The production mutation recorder exports its measured interval."""
+    reader, _ = signals
+    recorder = MutationRecorder(clock=iter((20.0, 20.5)).__next__)
+    record = recorder.begin_mutation(
+        operation="estate.import",
+        estate_key="private-key",
+        commit_sha="private-revision",
+        dry_run=False,
+    )
+
+    recorder.record_mutation(record, outcome=MutationOutcome.SUCCEEDED, details="ok")
+
+    [point] = _points(reader, "ghillie.estate.mutation.duration")
+    assert point.attributes == {"operation": "estate.import", "outcome": "succeeded"}
+    assert point.count == 1
+    assert point.sum == pytest.approx(0.5)
 
 
 @pytest.mark.asyncio
