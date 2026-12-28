@@ -1813,11 +1813,12 @@ expert-panel review.
   collaborator choice after PR-B and PR-C landed. The service now accepts the
   `EstateCatalogue` and `EstateRegistry` driven ports. The composition root
   injects their storage adapters, and the HTTP decoder parses the upload before
-  calling the service. For a successful decode, the request carries the elapsed
-  decode interval through that boundary. The service adds it to its own clock's
-  interval for one D21 terminal duration. The two clocks can have different
-  origins. For a failed or cancelled decode, the HTTP adapter calls
-  `record_pre_dispatch_failure` before returning control to the caller.
+  calling the service. For a successful decode, the request carries the start
+  and elapsed interval. The runtime injects the same recorder on both sides to
+  measure one D21 duration from decode start. Independent recorders combine
+  elapsed intervals to avoid comparing unrelated clock origins. For a failed or
+  cancelled decode, the HTTP adapter calls `record_pre_dispatch_failure` before
+  returning control to the caller.
 - D10, Vidai Mock is not used: no inference service is involved. The
   end-to-end test does not configure a status model at all (D13).
 - D11, ADR-005 records D3 ("Registry sync preserves operator ingestion
@@ -1895,10 +1896,10 @@ expert-panel review.
   `import_catalogue(estate_key, request: CatalogueImportRequest)` rather than a
   five-argument signature. Keep the parsed catalogue, commit, optional estate
   name and dry-run flag together in the frozen request in
-  `ghillie.estate.models`. Issue #233 adds the optional elapsed decode interval
-  for D21. The service resolves the estate name before passing the request and
-  resolved name to `EstateCatalogue.apply_import`. The catalogue adapter
-  constructs the importer and passes it the catalogue, commit and dry-run flag.
+  `ghillie.estate.models`. Issue #233 adds the optional decode timing for D21.
+  The service resolves the estate name before passing the request and resolved
+  name to `EstateCatalogue.apply_import`. The catalogue adapter constructs the
+  importer and passes it the catalogue, commit and dry-run flag.
 - D23, PR-B scope-tolerance exception. PR-B exceeds the per-PR tolerance in
   `Tolerances (exception triggers)`: the comparison against PR-A's head
   `5d7868f` reports 45 changed files, 8,298 additions, and 156 deletions: 8,142

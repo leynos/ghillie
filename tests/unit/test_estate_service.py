@@ -25,6 +25,7 @@ from sqlalchemy.exc import (
 from ghillie.api.app import AppDependencies, create_app
 from ghillie.api.estate.decode import DecodeDependencies, decode_import
 from ghillie.api.estate.schemas import ImportCatalogueRequest
+from ghillie.api.factory import build_estate_service
 from ghillie.catalogue.importer import CatalogueImporter, CatalogueImportResult
 from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.catalogue.storage import Estate, ProjectRecord
@@ -696,3 +697,29 @@ async def test_import_duration_includes_successful_decode(
     assert response.status_code == http.HTTPStatus.OK, "import should succeed"
     [line] = _mutation_lines(logs, "estate.import")
     assert "duration_ms=750.0" in line, "duration should add both clock intervals"
+
+
+@pytest.mark.asyncio
+async def test_factory_recorder_covers_the_whole_http_attempt(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """A shared recorder must time the complete request across dispatch."""
+    ticks = iter((100.0, 100.125, 100.75))
+    recorder = MutationRecorder(clock=ticks.__next__)
+    service = build_estate_service(session_factory, recorder=recorder)
+    app = create_app(
+        AppDependencies(estate_service=service, estate_import_recorder=recorder)
+    )
+    transport = httpx.ASGITransport(app=typ.cast("typ.Any", app))
+    with capture_femto_logs("ghillie.estate.observability") as logs:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/estates/demo/catalogue-import",
+                json={"catalogue_yaml": catalogue_document(), "commit_sha": "c1"},
+            )
+        logs.wait_for_timeout()
+    assert response.status_code == http.HTTPStatus.OK, "factory import must succeed"
+    [line] = _mutation_lines(logs, "estate.import")
+    assert "duration_ms=750.0" in line, "measure from decode start to service exit"

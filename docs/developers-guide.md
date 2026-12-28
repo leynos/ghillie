@@ -444,13 +444,12 @@ its adapters pass. Hecate classifies it, with `ghillie.estate.errors` and
 library and estate-owned modules.
 
 - `CatalogueImportRequest` groups the decoded `catalogue: Catalogue`,
-  `commit_sha`, `estate_name`, `dry_run`, and `decode_duration_seconds`. The
-  grouping keeps the port signature small and lets an adapter pass one value
-  through without re-listing each field. `estate_name=None` keeps an existing
-  name and names a new estate after its key. The optional duration carries the
-  HTTP decoder's elapsed time before dispatch into the service's mutation
-  record. It is `None` for direct port callers without an HTTP decoding
-  interval.
+  `commit_sha`, `estate_name`, `dry_run`, and `decode_timing`. The grouping
+  keeps the port signature small and lets an adapter pass one value through
+  without re-listing each field. `estate_name=None` keeps an existing name and
+  names a new estate after its key. The optional timing carries the HTTP
+  decoder's start, elapsed interval and clock identity. It is `None` for direct
+  port callers without an HTTP decoding interval.
 - `PageRequest` carries `limit` and `offset`; `RepositoryQuery` adds the
   optional `ingestion_enabled` filter. `Page[T]` and `RepositoryPage` return
   the items with `limit`, `offset`, `has_more`, and `next_offset`.
@@ -516,9 +515,10 @@ The adapter's dependency direction is inward. The package docstring in
 the request and result value types from `ghillie.estate.models`, while
 `schemas.py` imports only the standard library and msgspec. The resources also
 use `InvalidInputError` and `PayloadTooLargeError` from `ghillie.api.errors`,
-which is the adapter's own central error mapping, not a domain module. No
-module under `ghillie/api/estate/` imports catalogue, registry, or SQLAlchemy
-code.
+which is the adapter's own central error mapping, not a domain module. The
+`decode.py` adapter imports catalogue parsing and validation at runtime to
+decode uploads before dispatch. The resources have no direct dependency on
+catalogue storage, registry implementations or SQLAlchemy.
 
 ### Authentication and start-up middleware
 
@@ -633,14 +633,14 @@ parsing is cancelled before dispatch, `decode_import` calls
 `record_pre_dispatch_failure` in `ghillie.estate.observability` to emit the one
 terminal record. A successful decode leaves the terminal outcome to the service.
 
-`AppDependencies.estate_import_recorder` can inject the decoder's recorder.
-`CatalogueImportResource` supplies a default when it is absent and passes it in
-a `DecodeDependencies` value to `decode_import`. The service keeps its own
-injected recorder. `decode_duration_seconds` carries the decoder's elapsed
-interval to the service, which adds it to the duration it measures after
-dispatch. This lets the two recorders use separate clocks without comparing
-their absolute clock readings. Each recorder defaults to `time.perf_counter`,
-so tests can pin the rendered `duration_ms` exactly.
+`ghillie.runtime` supplies one recorder to `build_estate_service` and
+`AppDependencies.estate_import_recorder`. The import resource passes it to
+`decode_import`. Its `DecodeTiming` value lets the recorder measure from decode
+start through service completion, including dispatch. Direct tests and
+standalone callers may omit the recorder on the resource, decoder or service.
+Those defaults create independent recorders. Across recorders only elapsed
+intervals can be combined because their clock origins may differ. Direct port
+calls start timing at service entry.
 
 - Import records carry `operation=estate.import`, the estate key, the commit
   SHA (`-` when absent), the dry-run flag, the per-family created, updated, and

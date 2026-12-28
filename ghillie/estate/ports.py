@@ -85,7 +85,7 @@ class EstateManagement(typ.Protocol):
         InvalidEstateKeyError
             If ``estate_key`` does not match the creation pattern.
         CatalogueRejectedError
-            If the YAML is malformed or fails schema validation.
+            If the decoded catalogue violates an import invariant.
         EstateConflictError
             If the import conflicts with an existing record.
         StorageUnavailableError

@@ -865,9 +865,10 @@ The HTTP resources use `ghillie.estate.ports`, `ghillie.estate.models`, and
 `ghillie.estate.errors`. The HTTP decoder also uses the catalogue loader and
 validation modules to parse uploads before calling the port. Storage access
 stays in the driven catalogue and registry adapters. Hecate and the
-import-closure test (O6) check these boundaries. The decoder passes its elapsed
-interval to the service for the one D21 import duration. The decoder and
-service may use clocks with different origins.
+import-closure test (O6) check these boundaries. The runtime injects a single
+recorder into both the decoder and service. Its D21 duration starts at decode
+entry and includes dispatch. When adapters use separate recorders, only elapsed
+intervals cross clock origins.
 
 **Affected modules:** `ghillie/estate/ports.py`, `ghillie/estate/service.py`,
 `ghillie/estate/collaborators.py`, and `ghillie/catalogue/queries.py`.

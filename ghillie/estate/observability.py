@@ -28,12 +28,17 @@ import enum
 import time
 import typing as typ
 
+from ghillie.estate.models import DecodeTiming
 from ghillie.logging import get_logger, log_info
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ghillie.estate.models import CatalogueImportSummary, RegistrySyncSummary
+    from ghillie.estate.models import (
+        CatalogueImportRequest,
+        CatalogueImportSummary,
+        RegistrySyncSummary,
+    )
 
 logger = get_logger(__name__)
 
@@ -94,6 +99,27 @@ class MutationRecorder:
     ) -> None:
         """Store the clock used to time each attempt."""
         self._clock = clock
+        self._origin = object()
+
+    def decode_timing(self, record: MutationRecord) -> DecodeTiming:
+        """Snapshot the decoder's interval before handing off an import."""
+        return DecodeTiming(record.started, self.elapsed_seconds(record), self._origin)
+
+    def begin_import(
+        self, estate_key: str, request: CatalogueImportRequest
+    ) -> MutationRecord:
+        """Continue a decoded attempt without comparing unrelated clocks."""
+        timing = request.decode_timing
+        if timing is None:
+            started = self._clock()
+        elif timing.origin is self._origin:
+            started = timing.started
+        else:
+            # Independently composed adapters can only exchange intervals.
+            started = self._clock() - timing.elapsed
+        return MutationRecord(
+            "estate.import", estate_key, request.commit_sha, request.dry_run, started
+        )
 
     def begin_mutation(
         self,

@@ -98,5 +98,5 @@ async def decode_import(
         body.commit_sha,
         body.estate_name,
         dry_run,
-        active_recorder.elapsed_seconds(mutation),
+        active_recorder.decode_timing(mutation),
     )

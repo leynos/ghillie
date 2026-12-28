@@ -39,6 +39,7 @@ from ghillie.status.factory import create_status_model
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from ghillie.estate.observability import MutationRecorder
     from ghillie.reporting.sink import ReportSink
 
 __all__ = ["build_estate_service", "build_reporting_service"]
@@ -46,6 +47,8 @@ __all__ = ["build_estate_service", "build_reporting_service"]
 
 def build_estate_service(
     session_factory: async_sessionmaker[AsyncSession],
+    *,
+    recorder: MutationRecorder | None = None,
 ) -> EstateManagementService:
     """Build an ``EstateManagementService`` over one database.
 
@@ -53,6 +56,8 @@ def build_estate_service(
     ----------
     session_factory
         Async session factory for the catalogue and Silver tables.
+    recorder
+        Share the HTTP decoder's clock for end-to-end import timing.
 
     Returns
     -------
@@ -62,7 +67,9 @@ def build_estate_service(
     """
     registry = RepositoryRegistryService(session_factory, session_factory)
     return EstateManagementService(
-        CatalogueAdapter(session_factory), registry=RegistryAdapter(registry)
+        CatalogueAdapter(session_factory),
+        registry=RegistryAdapter(registry),
+        recorder=recorder,
     )
 
 

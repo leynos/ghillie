@@ -198,7 +198,7 @@ class FakeEstateManagement:
     ) -> CatalogueImportSummary:
         """Record and return a fixed import summary."""
         import_arguments = dataclasses.asdict(request)
-        import_arguments.pop("decode_duration_seconds")
+        import_arguments.pop("decode_timing")
         self.imports.append({"estate_key": estate_key, **import_arguments})
         return CatalogueImportSummary(
             estate_key=estate_key,

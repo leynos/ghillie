@@ -71,6 +71,15 @@ class CountSummary:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class DecodeTiming:
+    """Start and elapsed seconds with an opaque clock identity for dispatch."""
+
+    started: float
+    elapsed: float
+    origin: object = dataclasses.field(repr=False)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class CatalogueImportRequest:
     """Inputs for importing one catalogue revision into an estate.
 
@@ -88,8 +97,8 @@ class CatalogueImportRequest:
         estate after its key.
     dry_run:
         When true, report the counts without persisting them.
-    decode_duration_seconds:
-        Time spent decoding before dispatch, measured by the adapter's clock.
+    decode_timing:
+        Start and elapsed time on the adapter clock before dispatch.
         ``None`` means a direct caller with no adapter decoding interval.
 
     """
@@ -98,7 +107,7 @@ class CatalogueImportRequest:
     commit_sha: str
     estate_name: str | None = None
     dry_run: bool = False
-    decode_duration_seconds: float | None = None
+    decode_timing: DecodeTiming | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

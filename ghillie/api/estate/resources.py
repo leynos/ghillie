@@ -1,5 +1,6 @@
 """Falcon resources for the estate-management endpoints (D1, D5, D6, D8).
 
+The import resource decodes the upload before dispatch.
 The resources translate HTTP into calls on
 :class:`ghillie.estate.ports.EstateManagement` and back. They never import
 catalogue, registry, or SQLAlchemy modules: every failure they can see is an
