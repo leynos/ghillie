@@ -186,8 +186,8 @@ heuristics:
        risks: tuple[str, ...] = ()
        next_steps: tuple[str, ...] = ()
 
-   def to_machine_summary(result: RepositoryStatusResult) -> dict[str, object]:
-       ...
+
+   def to_machine_summary(result: RepositoryStatusResult) -> dict[str, object]: ...
    ```
 
 5. Create `ghillie/status/protocol.py`:

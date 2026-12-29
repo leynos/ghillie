@@ -175,8 +175,10 @@ def test_femtologging_logger_exception_captures_exc_info() -> None:
     logger = get_logger("ghillie.test.exception-method")
 
     with capture_femto_logs("ghillie.test.exception-method") as capture:
-        error = ValueError("boom")
-        logger.exception("failed via method", exc_info=error)
+        try:
+            int("invalid integer")
+        except ValueError as error:
+            logger.exception("failed via method", exc_info=error)
         capture.wait_for_count(1)
 
     assert len(capture.records) == 1, (
