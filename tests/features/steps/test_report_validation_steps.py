@@ -10,6 +10,7 @@ from http import HTTPStatus
 from unittest import mock
 
 import falcon.testing
+import pytest
 from pytest_bdd import given, scenario, then, when
 from sqlalchemy import select
 
@@ -27,6 +28,8 @@ from ghillie.reporting.errors import ReportValidationError
 from ghillie.silver import RawEventTransformer, Repository
 from ghillie.status.models import RepositoryStatusResult
 from tests.helpers.event_builders import commit_envelope
+
+pytestmark = pytest.mark.usefixtures("worker_pglite_url")
 
 if typ.TYPE_CHECKING:
     from falcon.testing.client import Result
@@ -202,6 +205,16 @@ def given_repo_with_retry_model(
     return _setup_repo_with_status_model(session_factory, params)
 
 
+def _invalid_model_params(*, include_client: bool) -> RepoSetupParams:
+    """Keep the model response identical for service and HTTP scenarios."""
+    return RepoSetupParams(
+        status_model_behavior={"return_value": _invalid_result()},
+        commit_id="ghi789" if include_client else "def456",
+        commit_message="Third commit" if include_client else "Second commit",
+        include_client=include_client,
+    )
+
+
 @given(
     "a repository with events and a status model that always fails validation",
     target_fixture="validation_context",
@@ -210,11 +223,7 @@ def given_repo_always_fails(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> ValidationContext:
     """Set up a repo whose status model always returns invalid results."""
-    params = RepoSetupParams(
-        status_model_behavior={"return_value": _invalid_result()},
-        commit_id="def456",
-        commit_message="Second commit",
-    )
+    params = _invalid_model_params(include_client=False)
     return _setup_repo_with_status_model(session_factory, params)
 
 
@@ -226,12 +235,7 @@ def given_api_always_fails(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> ValidationContext:
     """Set up an API whose status model always produces invalid results."""
-    params = RepoSetupParams(
-        status_model_behavior={"return_value": _invalid_result()},
-        commit_id="ghi789",
-        commit_message="Third commit",
-        include_client=True,
-    )
+    params = _invalid_model_params(include_client=True)
     return _setup_repo_with_status_model(session_factory, params)
 
 

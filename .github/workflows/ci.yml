@@ -10,6 +10,80 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  overlapping-writers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_DB: ghillie_test
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ghillie_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install code
+        run: make build
+
+      - name: Exercise overlapping Postgres writers
+        env:
+          GHILLIE_TEST_DB: postgresql+asyncpg://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/ghillie_test
+        run: |
+          uv run pytest -q -n 0 \
+            tests/unit/test_registry_service_sync_concurrency.py \
+            -k 'overlapping_syncs or concurrent_enable' \
+            --junitxml="$RUNNER_TEMP/overlapping-writers.xml"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          suites = ET.parse(
+              Path(os.environ["RUNNER_TEMP"]) / "overlapping-writers.xml"
+          )
+          cases = suites.findall(".//testcase")
+          expected = {
+              "test_a_concurrent_enable_is_not_reflected_in_the_left_disabled_report",
+              "test_overlapping_syncs_across_both_phases_do_not_deadlock",
+              "test_overlapping_syncs_adopt_an_unowned_row_once",
+              "test_overlapping_syncs_insert_each_slug_once",
+              "test_overlapping_syncs_of_one_estate_share_an_unowned_row",
+          }
+          observed = {case.attrib["name"] for case in cases}
+          assert observed == expected, f"unexpected overlapping-writer cases: {observed}"
+          assert all(
+              case.find("failure") is None and case.find("skipped") is None
+              for case in cases
+          ), "all five overlapping-writer cases must pass on external Postgres"
+          print("Verified all five overlapping-writer cases passed on Postgres.")
+          PY
+
+      - name: Exercise adoption races on Postgres
+        env:
+          GHILLIE_TEST_DB: postgresql+asyncpg://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/ghillie_test
+        run: uv run pytest -q -n 0 tests/unit/test_registry_service_sync_adoption.py
+
   lint-test:
     runs-on: ubuntu-latest
     permissions:
@@ -89,6 +163,21 @@ jobs:
 
       - name: Run typechecker
         run: make typecheck
+
+      - name: Verify PGlite reconnects and per-test isolation
+        env:
+          GHILLIE_TEST_DB: pglite
+        run: |
+          uv run python -m pytest -q -p tests.slow_worker tests/unit/test_conftest_external_postgres.py -k slow_worker_start
+          uv run pytest -q \
+            tests/unit/test_conftest_external_postgres.py \
+            tests/unit/test_worker_schema_reset.py \
+            -k worker_reuses_server
+
+      - name: Exercise adoption with independent reader and writer sessions
+        env:
+          GHILLIE_TEST_DB: sqlite
+        run: uv run pytest -q tests/unit/test_registry_service_sync_adoption.py
 
       # Coverage is generated here only for pull requests, and ratcheted
       # against the baseline coverage-main.yml writes on main; nothing here

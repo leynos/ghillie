@@ -1,13 +1,25 @@
-"""Shared fixtures for unit and feature tests."""
+"""Provide isolated database sessions to unit and feature tests.
+
+During collection each xdist worker starts one private PGlite Unix listener.
+The session_factory fixture resets its schema before each test. Set
+GHILLIE_TEST_DB to pglite to propagate startup errors, sqlite to skip startup,
+or a disposable Postgres URL to run serially. Automatic selection falls back
+to SQLite on startup failure.
+
+The tests/slow_worker.py plugin injects a delayed starter through WORKER_START.
+Tests in tests/unit/test_conftest_external_postgres.py exercise the selection,
+lifecycle, and reset contracts.
+"""
 
 from __future__ import annotations
 
-import asyncio
+import collections.abc as cabc
 import contextlib
+import importlib.util
 import os
-import socket
 import typing as typ
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -16,24 +28,23 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from ghillie.bronze import init_bronze_storage
 from ghillie.catalogue import init_catalogue_storage
 from ghillie.gold import init_gold_storage
 from ghillie.logging import get_logger, log_warning
 from ghillie.silver import init_silver_storage
+from tests import worker_database
+
+_PGLITE_AVAILABLE = importlib.util.find_spec("py_pglite") is not None
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-try:
-    from py_pglite import PGliteConfig, PGliteManager
-
-    _PGLITE_AVAILABLE = True
-except ImportError:  # pragma: no cover - optional dependency
-    _PGLITE_AVAILABLE = False
-
 logger = get_logger(__name__)
+WORKER_START = pytest.StashKey[cabc.Callable[[contextlib.ExitStack], str]]()
+_WORKER_PGLITE_URL: pytest.StashKey[str | None] = pytest.StashKey()
 
 
 class ExternalPostgresUnderXdistError(RuntimeError):
@@ -71,36 +82,67 @@ def _should_use_pglite() -> bool:
     """Return True when tests should run against py-pglite Postgres."""
     if _external_postgres_url() is not None:
         return False
-    target = os.getenv("GHILLIE_TEST_DB", "pglite").lower()
+    target = os.getenv("GHILLIE_TEST_DB", "auto").lower()
     return target != "sqlite" and _PGLITE_AVAILABLE
 
 
-def _find_free_port() -> int:
-    """Find an available TCP port for a temporary Postgres instance."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Start a selected worker's server before test setup timeouts begin."""
+    if config.option.collectonly or not items:
+        return
+    # Xdist's controller owns scheduling; only its workers collect tests.
+    if getattr(config.option, "numprocesses", None) and not hasattr(
+        config, "workerinput"
+    ):
+        return
+    if not any(
+        "worker_pglite_url" in getattr(item, "fixturenames", ()) for item in items
+    ):
+        return
+    config.stash[_WORKER_PGLITE_URL] = _provision_worker(config)
 
 
-@contextlib.asynccontextmanager
-async def _pglite_engine(tmp_path: Path) -> typ.AsyncIterator[AsyncEngine]:
-    """Start a py-pglite Postgres and yield an async engine bound to it."""
-    port = _find_free_port()
-    work_dir = tmp_path / "pglite"
-    config = PGliteConfig(
-        use_tcp=True, tcp_host="127.0.0.1", tcp_port=port, work_dir=work_dir
-    )
+def _provision_worker(config: pytest.Config) -> str | None:
+    """Respect the selected backend and retain a healthy server until shutdown."""
+    required = os.getenv("GHILLIE_TEST_DB", "").lower() == "pglite"
+    if required and not _PGLITE_AVAILABLE:
+        message = "GHILLIE_TEST_DB=pglite requires py-pglite"
+        raise RuntimeError(message)
+    if not _should_use_pglite():
+        return None
 
-    with PGliteManager(config):
-        url = (
-            f"postgresql+asyncpg://postgres:postgres@{config.tcp_host}:"
-            f"{config.tcp_port}/postgres"
+    try:
+        with contextlib.ExitStack() as stack:
+            start = config.stash.get(WORKER_START, worker_database.start_worker)
+            url = start(stack)
+            config.add_cleanup(stack.pop_all().close)
+    except Exception as exc:
+        # Only initial availability may trigger fallback. A failed reset
+        # during a test must surface instead of silently changing backend.
+        if required:
+            raise
+        log_warning(
+            logger, "py-pglite unavailable, falling back to SQLite", exc_info=exc
         )
-        engine = create_async_engine(url)
-        try:
-            yield engine
-        finally:
-            await engine.dispose()
+        return None
+    return url
+
+
+@pytest.fixture(scope="session")
+def external_postgres_url() -> str | None:
+    """Expose the configured external database for tests needing MVCC."""
+    return _external_postgres_url()
+
+
+@pytest.fixture(scope="session")
+def worker_pglite_url(pytestconfig: pytest.Config) -> str | None:
+    """Share a provisioned server per worker while test pools stay local."""
+    if _WORKER_PGLITE_URL not in pytestconfig.stash:
+        pytestconfig.stash[_WORKER_PGLITE_URL] = _provision_worker(pytestconfig)
+    return pytestconfig.stash[_WORKER_PGLITE_URL]
 
 
 async def _init_all_storage(engine: AsyncEngine) -> None:
@@ -109,38 +151,6 @@ async def _init_all_storage(engine: AsyncEngine) -> None:
     await init_silver_storage(engine)
     await init_gold_storage(engine)
     await init_catalogue_storage(engine)
-
-
-async def _try_setup_pglite(
-    tmp_path: Path,
-) -> tuple[AsyncEngine, typ.Any] | None:
-    """Attempt to set up a py-pglite Postgres engine.
-
-    Returns a tuple of (engine, engine_cm) on success, or None if py-pglite
-    is not available or fails to initialise.
-    """
-    if not _should_use_pglite():
-        return None
-
-    engine_cm = None
-    try:
-        engine_cm = _pglite_engine(tmp_path)
-        async with asyncio.timeout(20):
-            engine = await engine_cm.__aenter__()
-            await _init_all_storage(engine)
-    except Exception as exc:  # noqa: BLE001
-        # pragma: no cover - fall back when py-pglite fails at any stage
-        log_warning(
-            logger,
-            "py-pglite unavailable, falling back to SQLite",
-            exc_info=exc,
-        )
-        if engine_cm is not None:
-            with contextlib.suppress(Exception):
-                await engine_cm.__aexit__(None, None, None)
-        return None
-    else:
-        return (engine, engine_cm)
 
 
 async def _setup_external_postgres(url: str) -> AsyncEngine:
@@ -154,7 +164,15 @@ async def _setup_external_postgres(url: str) -> AsyncEngine:
     """
     if os.getenv("PYTEST_XDIST_WORKER") is not None:
         raise ExternalPostgresUnderXdistError
-    engine = create_async_engine(url)
+    return await _reset_postgres(create_async_engine(url, poolclass=NullPool))
+
+
+async def _reset_postgres(engine: AsyncEngine) -> AsyncEngine:
+    """Rebuild the public schema on a caller-selected engine.
+
+    The caller chooses local socket or external PostgreSQL connections. Local
+    engines use unpooled connections so they cannot cross event loops.
+    """
     try:
         async with engine.begin() as connection:
             await connection.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
@@ -180,23 +198,19 @@ async def _setup_sqlite(tmp_path: Path) -> AsyncEngine:
 @pytest_asyncio.fixture
 async def session_factory(
     tmp_path: Path,
+    worker_pglite_url: str | None,
 ) -> typ.AsyncIterator[async_sessionmaker[AsyncSession]]:
     """Yield a fresh async session factory for the configured test database."""
-    engine_cm = None
     external_url = _external_postgres_url()
     if external_url is not None:
         engine = await _setup_external_postgres(external_url)
+    elif worker_pglite_url is not None:
+        engine = await _reset_postgres(worker_database.local_engine(worker_pglite_url))
     else:
-        result = await _try_setup_pglite(tmp_path)
-        if result is not None:
-            engine, engine_cm = result
-        else:
-            engine = await _setup_sqlite(tmp_path)
+        engine = await _setup_sqlite(tmp_path)
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         yield factory
     finally:
         await engine.dispose()
-        if engine_cm is not None:
-            await engine_cm.__aexit__(None, None, None)

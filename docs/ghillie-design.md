@@ -815,9 +815,10 @@ and the failure criteria.
   `reporting_service`, and `estate_service` to keep constructor argument counts
   within lint thresholds (`max-args = 4`).
 - `ReportResource` reuses the request-scoped session from
-  ``req.context.session`` for repository slug lookups, keeping all reads within
-  the middleware's transaction.  The ``ReportingService`` manages its own
-  sessions internally for report generation.
+  `req.context.session` for the repository slug lookup. It ends this read
+  transaction before calling `ReportingService`, which opens its own sessions.
+  This avoids holding a connection while waiting for a second transaction on a
+  single-writer backend. Middleware still closes the request session.
 - `GHILLIE_DATABASE_URL` controls whether the runtime starts in health-only
   mode or with estate routes. Without it, `ghillie.runtime.create_app` builds
   no estate service and only `/health` and `/ready` are registered. With it,

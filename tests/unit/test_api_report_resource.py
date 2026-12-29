@@ -10,16 +10,23 @@ Run with pytest::
 
 import dataclasses as dc
 import datetime as dt
+import typing as typ
 from http import HTTPStatus
 from unittest import mock
 
 import falcon.asgi
 import falcon.testing
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ghillie.api.app import AppDependencies, create_app
+from ghillie.api.gold.resources import ReportResource
 from ghillie.reporting.errors import ReportValidationError
 from ghillie.reporting.validation import ReportValidationIssue
+from ghillie.silver.storage import Repository, init_silver_storage
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -271,3 +278,45 @@ class TestReportResource422:
         assert result.json["review_id"] == "rev-42", "wrong review_id"
         assert "issues" in result.json, "response should contain issues"
         assert result.json["code"] == "report_validation_failed", "wrong code"
+
+
+@pytest.mark.asyncio
+async def test_lookup_releases_connection_before_reporting(tmp_path: Path) -> None:
+    """The service must be able to check out the only available connection."""
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'report.db'}",
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=1,
+    )
+    sessions = async_sessionmaker(engine)
+
+    async def check_lookup_finished(repo_id: str) -> None:
+        """Read from a second session while the request session is still open."""
+        assert repo_id == "repo-abc", "reporting should receive repository repo-abc"
+        async with sessions() as reader:
+            assert await reader.get(Repository, repo_id) is not None, (
+                "reporting must see the repository through its own session"
+            )
+
+    try:
+        await init_silver_storage(engine)
+        async with sessions.begin() as writer:
+            writer.add(
+                Repository(
+                    id="repo-abc",
+                    github_owner="org",
+                    github_name="repo",
+                    default_branch="main",
+                )
+            )
+        service = mock.MagicMock()
+        service.run_for_repository = mock.AsyncMock(side_effect=check_lookup_finished)
+        resource = ReportResource(reporting_service=service)
+        async with sessions() as session:
+            request = mock.MagicMock()
+            request.context.session = session
+            await resource.on_post(request, mock.MagicMock(), owner="org", name="repo")
+        service.run_for_repository.assert_awaited_once_with("repo-abc")
+    finally:
+        await engine.dispose()

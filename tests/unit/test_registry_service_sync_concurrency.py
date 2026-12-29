@@ -1,8 +1,11 @@
 """Concurrency tests for RepositoryRegistryService catalogue syncing.
 
 These tests drive two overlapping write transactions. They need a backend with
-multi-version concurrency control, so they skip unless the session factory is
-bound to Postgres.
+multi-version concurrency control. Only an explicit disposable external
+Postgres database supports these races. The overlapping-writers CI job supplies
+a disposable PostgreSQL service. The SQLite and PGlite jobs skip the five
+overlapping-writer cases. Simulated insert failures run on all three
+backends.
 """
 
 from __future__ import annotations
@@ -36,19 +39,11 @@ if typ.TYPE_CHECKING:
     from ghillie.registry import SyncResult
 
 
-def _require_overlapping_transactions(
-    session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    """Skip unless the backend can run two write transactions at once.
-
-    SQLite serializes writers, so the interleaving these tests need surfaces as
-    a lock error rather than the constraint violation a Postgres deployment
-    sees. The suite prefers py-pglite Postgres and falls back to SQLite.
-    """
-    bind = session_factory.kw.get("bind")
-    dialect = getattr(bind, "dialect", None)
-    if dialect is None or dialect.name != "postgresql":
-        pytest.skip("overlapping write transactions need Postgres MVCC")
+@pytest.fixture
+def overlapping_transactions(external_postgres_url: str | None) -> None:
+    """Both SQLite and PGlite serialize writers."""
+    if external_postgres_url is None:
+        pytest.skip("overlapping write transactions need external Postgres MVCC")
 
 
 async def _import_for_estate(
@@ -184,6 +179,7 @@ def _completed(results: list[SyncResult | BaseException]) -> list[SyncResult]:
     return [typ.cast("SyncResult", result) for result in results]
 
 
+@pytest.mark.usefixtures("overlapping_transactions")
 @pytest.mark.asyncio
 async def test_overlapping_syncs_adopt_an_unowned_row_once(
     session_factory: async_sessionmaker[AsyncSession],
@@ -193,7 +189,6 @@ async def test_overlapping_syncs_adopt_an_unowned_row_once(
 ) -> None:
     """Two estates racing to adopt one unowned row leave it with one owner."""
     estate_a_id, estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
     async with session_factory() as session, session.begin():
         session.add(
             Repository(
@@ -246,6 +241,7 @@ async def test_overlapping_syncs_adopt_an_unowned_row_once(
         assert len(rows.all()) == 1, "The race must leave exactly one Silver row"
 
 
+@pytest.mark.usefixtures("overlapping_transactions")
 @pytest.mark.asyncio
 async def test_overlapping_syncs_of_one_estate_share_an_unowned_row(
     session_factory: async_sessionmaker[AsyncSession],
@@ -265,7 +261,6 @@ async def test_overlapping_syncs_of_one_estate_share_an_unowned_row(
     have rewritten ``estate_id``.
     """
     estate_a_id, _estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
     await _import_for_estate(
         session_factory, wildside_catalogue_path, "estate-a", "same-estate-race"
     )
@@ -314,6 +309,7 @@ async def test_overlapping_syncs_of_one_estate_share_an_unowned_row(
     )
 
 
+@pytest.mark.usefixtures("overlapping_transactions")
 @pytest.mark.asyncio
 async def test_a_concurrent_enable_is_not_reflected_in_the_left_disabled_report(
     session_factory: async_sessionmaker[AsyncSession],
@@ -329,7 +325,6 @@ async def test_a_concurrent_enable_is_not_reflected_in_the_left_disabled_report(
     it never looked at: the preserve branch leaves ``ingestion_enabled`` alone.
     """
     estate_a_id, _estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
     await _import_for_estate(
         session_factory, wildside_catalogue_path, "estate-a", "concurrent-enable"
     )
@@ -390,6 +385,7 @@ async def test_a_concurrent_enable_is_not_reflected_in_the_left_disabled_report(
     assert repo.last_synced_at is None, "A preserved row must not be restamped"
 
 
+@pytest.mark.usefixtures("overlapping_transactions")
 @pytest.mark.asyncio
 async def test_overlapping_syncs_across_both_phases_do_not_deadlock(
     session_factory: async_sessionmaker[AsyncSession],
@@ -404,7 +400,6 @@ async def test_overlapping_syncs_across_both_phases_do_not_deadlock(
     Postgres would abort one of them.
     """
     estate_a_id, estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
     alpha_id = await _seed_estate_naming(
         session_factory, estate_a_id, "leynos", "alpha"
     )
@@ -441,6 +436,7 @@ async def test_overlapping_syncs_across_both_phases_do_not_deadlock(
     assert beta.estate_id == estate_b_id, "Estate B must keep the row it names"
 
 
+@pytest.mark.usefixtures("overlapping_transactions")
 @pytest.mark.asyncio
 async def test_overlapping_syncs_insert_each_slug_once(
     session_factory: async_sessionmaker[AsyncSession],
@@ -450,7 +446,6 @@ async def test_overlapping_syncs_insert_each_slug_once(
 ) -> None:
     """Two syncs racing to insert the same slugs create six rows, not twelve."""
     estate_a_id, estate_b_id = create_estates
-    _require_overlapping_transactions(session_factory)
     await _import_for_estate(
         session_factory, wildside_catalogue_path, "estate-a", "race-a"
     )

@@ -166,6 +166,9 @@ markers = [
     "status: marks tests about status reporting",
 ]
 
+[tool.uv.sources]
+py-pglite = { git = "https://github.com/leynos/phlump.git", rev = "58bc57ca382a20820f58d86a93ccc6820abdb794" }
+
 [tool.uv]
 package = true
 

@@ -20,8 +20,7 @@ if typ.TYPE_CHECKING:
 def test_utc_datetime_normalises_results(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """SQLite returns UTC-aware datetimes via the UTCDateTime type."""
-    naive_str = "2024-06-01 12:00:00"
+    """Raw timestamps read back as UTC-aware datetimes on both backends."""
 
     async def _seed() -> None:
         """Insert a raw event row with a naive ``occurred_at`` string."""
@@ -32,11 +31,10 @@ def test_utc_datetime_normalises_results(
                     INSERT INTO raw_events
                     (source_system, event_type, occurred_at, ingested_at, dedupe_key,
                      payload, transform_state)
-                    VALUES ('github', 'push', :occurred_at, :occurred_at, 'key',
-                            '{}', 0)
+                    VALUES ('github', 'push', '2024-06-01 12:00:00',
+                            '2024-06-01 12:00:00', 'key', '{}', 0)
                     """
-                ),
-                {"occurred_at": naive_str},
+                )
             )
 
     asyncio.run(_seed())

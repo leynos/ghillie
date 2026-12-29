@@ -109,7 +109,9 @@ class ReportResource:
 
         """
         session: AsyncSession = req.context.session
-        repo_id = await self._resolve_repository(session, owner, name)
+        # Release the read connection before reporting opens its own session.
+        async with session.begin():
+            repo_id = await self._resolve_repository(session, owner, name)
 
         report = await self._reporting_service.run_for_repository(repo_id)
 

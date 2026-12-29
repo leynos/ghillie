@@ -1215,7 +1215,26 @@ make test
 ```
 
 Tests run in parallel using pytest-xdist. The test suite uses py-pglite for
-Postgres semantics when available, falling back to SQLite otherwise.
+Postgres semantics when available, falling back to SQLite otherwise. Each
+worker starts at most one PGlite server. Two short, read-only connections check
+that the bridge accepts a reconnect before the worker chooses its backend. Each
+test gets a fresh engine and a rebuilt public schema so even committed changes
+stay isolated.
+
+Declare the database dependency during collection so a worker starts PGlite
+before the first test's timeout begins. Pytest-bdd resolves step arguments at
+runtime. Add `pytestmark = pytest.mark.usefixtures("worker_pglite_url")` to
+scenario modules whose steps request the shared `session_factory` fixture.
+Leave it off scenarios that create their own SQLite engine. Without this hint,
+a dynamic fixture request still provisions the selected backend once, but
+startup time counts against that test. Collection-only runs and selections
+without database fixtures do not start a server.
+
+Keep backend selection in `tests/conftest.py`. The `tests.worker_database`
+module starts the listener, probes two fresh connections and creates unpooled
+engines so connections cannot cross event loops. The CI plugin
+`tests.slow_worker` delays the public `start_worker` function to test slow
+startup.
 
 ### Require the OpenAI-compatible simulator
 
@@ -1252,15 +1271,50 @@ simulator checks cover the OpenAI client only.
 
 ### Database backend selection
 
+Ghillie pins [Phlump](https://github.com/leynos/phlump), a fork of py-pglite,
+in the development environment. Its bridge accepts new connections while old
+sockets close. Each worker uses a Unix socket named `.s.PGSQL.5432` in its own
+temporary directory. The server and both probes share that directory, so a
+competing worker cannot claim a TCP port between selection and startup. Use a
+short temporary directory on a filesystem that supports Unix sockets. Only the
+local socket connection disables TLS. PGlite serializes transactions, so tests
+that require overlapping writers run only against an explicitly selected
+external Postgres instance.
+
+To require PGlite and fail on any startup or reconnect error, run the same
+checks as CI with Node.js and npm installed. The first command injects a
+1.5-second delay into server startup before a one-second test. The second
+checks schema isolation on a shared server.
+
+```bash
+export GHILLIE_TEST_DB=pglite
+uv run python -m pytest -q -p tests.slow_worker tests/unit/test_conftest_external_postgres.py -k slow_worker_start
+uv run pytest -q tests/unit/test_conftest_external_postgres.py \
+    tests/unit/test_worker_schema_reset.py -k worker_reuses_server
+```
+
+The generated reset test commits batches of rows, resets the schema and checks
+both the marker table and the rebuilt Silver table. The socket state machine
+exercises worker startup, reconnects, shutdown and cleanup. Phlump owns
+readiness retries below this boundary. Its deterministic tests use a two-second
+deadline and half-second intervals, so each transport permits four attempts.
+They cover success or child exit after zero through three refusals and timeout
+after four. Every socket must close once, and the manager must stop probing at
+the terminal event. This exhausts the attempt counts for that schedule without
+depending on wall-clock timing. Ghillie probes two fresh connections after
+startup and propagates either failure to the backend selector.
+
 Force SQLite for faster local iteration:
 
 ```bash
 GHILLIE_TEST_DB=sqlite make test
 ```
 
-Point the suite at an existing Postgres when py-pglite cannot start, for
-example to run the overlapping-transaction tests in
-`tests/unit/test_registry_service_sync_concurrency.py`:
+Run the five overlapping-writer tests in
+`tests/unit/test_registry_service_sync_concurrency.py` against disposable
+external Postgres. The `overlapping-writers` CI job supplies a disposable
+PostgreSQL service because SQLite and PGlite serialize writers. CI also runs
+the separate adoption races on SQLite.
 
 ```bash
 GHILLIE_TEST_DB=postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/ghillie_test \

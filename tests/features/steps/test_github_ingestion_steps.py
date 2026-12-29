@@ -204,19 +204,20 @@ def _build_event_configuration(
     return commits, pull_requests, issues, doc_changes, expected_offsets
 
 
+def _initial_activity() -> dict[str, list[dt.timedelta]]:
+    """Give each ingestion step a fresh timeline relative to the test clock."""
+    return {
+        "commits": [dt.timedelta(hours=-4)],
+        "pull_requests": [dt.timedelta(hours=-3)],
+        "issues": [dt.timedelta(hours=-2)],
+        "doc_changes": [dt.timedelta(hours=-1)],
+    }
+
+
 @given(parsers.parse('the GitHub API returns activity for "{slug}"'))
 def github_api_returns_activity(ingestion_context: IngestionContext, slug: str) -> None:
     """Configure a fake GitHub client that returns a fixed activity set."""
-    _configure_activity(
-        ingestion_context,
-        slug,
-        event_spec={
-            "commits": [dt.timedelta(hours=-4)],
-            "pull_requests": [dt.timedelta(hours=-3)],
-            "issues": [dt.timedelta(hours=-2)],
-            "doc_changes": [dt.timedelta(hours=-1)],
-        },
-    )
+    _configure_activity(ingestion_context, slug, event_spec=_initial_activity())
 
 
 @given(parsers.parse('the GitHub API returns additional activity for "{slug}"'))
@@ -224,16 +225,10 @@ def github_api_returns_additional_activity(
     ingestion_context: IngestionContext, slug: str
 ) -> None:
     """Add additional activity with timestamps after the initial ingestion run."""
-    _configure_activity(
-        ingestion_context,
-        slug,
-        event_spec={
-            "commits": [dt.timedelta(hours=-4), dt.timedelta(hours=1)],
-            "pull_requests": [dt.timedelta(hours=-3), dt.timedelta(hours=2)],
-            "issues": [dt.timedelta(hours=-2)],
-            "doc_changes": [dt.timedelta(hours=-1)],
-        },
-    )
+    timeline = _initial_activity()
+    timeline["commits"].append(dt.timedelta(hours=1))
+    timeline["pull_requests"].append(dt.timedelta(hours=2))
+    _configure_activity(ingestion_context, slug, event_spec=timeline)
 
 
 @when(parsers.parse('the GitHub ingestion worker runs for "{slug}"'))
