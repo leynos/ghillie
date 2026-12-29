@@ -1,8 +1,16 @@
 # Repair the Ghillie simulator witness for Khufu 2.3.1
 
-The seven local gates passed on tree `5288b7f6` (1,755 passed, nine skipped, 12
-snapshots). Only plan formatting differed at `5411a21a`. The subsequent review
-controls await full requalification.
+The seven local gates passed on tree `109d7c05` with 1,759 tests, nine skips,
+two warnings and twelve snapshots. Only plan formatting differed at `40f6e060`.
+Hosted run 52523683799 passed 1,754 tests with fourteen skips, including the
+five simulator cases. At that commit the required local VidaiMock run passed
+all five cases. JUnit recorded zero errors, failures or skips.
+
+The first full run and an isolated estate CLI property check exceeded the
+Hypothesis input-generation health threshold. A cold Unicode cache reproduced
+the timing failure three times. With only Unicode data cached, the same seed
+passed 100 examples. The complete estate CLI module passed all 18 cases and the
+full rerun passed without changing the health checks.
 
 With `VIDAIMOCK_REQUIRED=1`, SQLite and strict asyncio mode, the fixture,
 OpenAI simulator and report feature suites passed all 20 tests without skips.
