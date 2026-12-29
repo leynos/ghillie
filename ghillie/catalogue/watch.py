@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import typing as typ
 
-from .importer import import_catalogue_job
+from .import_actor import import_catalogue_job
 
 if typ.TYPE_CHECKING:
     import dramatiq

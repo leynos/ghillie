@@ -44,7 +44,8 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from ghillie.catalogue.importer import CatalogueImporter, CatalogueImportResult
+    from ghillie.catalogue.import_changes import CatalogueImportResult
+    from ghillie.catalogue.import_service import CatalogueImporter
     from ghillie.catalogue.models import Catalogue
     from ghillie.catalogue.queries import EstateRow
     from ghillie.estate.models import RepositoryQuery

@@ -252,6 +252,40 @@ application modules, inbound adapters, and outbound adapters. The adoption
 rationale is recorded in
 `docs/adrs/adr-0003-adopt-hecate-for-architecture-checks.md`.
 
+### Catalogue importer
+
+Application code imports `CatalogueImporter` from the public
+`ghillie.catalogue.importer` facade. Its implementation in
+`ghillie.catalogue.import_service` owns the transaction, duplicate revision
+check and dry-run rollback. Use `import_path` for files or `import_catalogue`
+for validated data. The Dramatiq adapter in `ghillie.catalogue.import_actor`
+owns broker setup and importer caching and calls `run_sync` in the worker.
+
+Change row matching in `ghillie.catalogue.reconciliation`. Reconcile projects
+before components and flush IDs before matching edges. These routines share the
+caller's session and the counters in `ghillie.catalogue.import_changes`.
+Committing inside a helper would break dry runs. Keep broker and job
+configuration outside this module.
+
+Keep `Path` and `CatalogueImportResult` available at runtime for callers that
+inspect `import_path` and `run_sync` with `get_type_hints`. The regression test
+`test_importer_path_annotations_resolve_at_runtime` checks both entry points.
+
+The watcher enqueues `import_catalogue_job`. The actor caches the importer from
+`build_importer_from_url` by database URL, estate key and estate name.
+Configure Dramatiq before registration. Without a broker, the actor permits a
+stub only under pytest or when `GHILLIE_ALLOW_STUB_BROKER` is set to `1`,
+`true` or `yes`. See the
+[catalogue import instructions](users-guide.md#importing-a-catalogue-into-the-database).
+
+`reconcile_projects` returns the project index. Pass it to
+`ComponentReconciler.reconcile`, which uses `ensure_repository` and keeps
+repositories referenced by other estates. `reconcile_edges` consumes the
+component index and walks `catalogue_components`. Use `set_if_changed` for a
+single field and `apply_changes` for all the fields on a row. The importer
+reports changed rows once in `CatalogueImportResult`. A repeat commit SHA is
+skipped only for the same estate.
+
 ## Registry synchronization
 
 Catalogue synchronization projects an estate's catalogue components into the
@@ -531,7 +565,17 @@ in the design document's decision records.
 ### Hecate group placement
 
 Hecate enforces the declared import direction through `[tool.hecate]` in
-`pyproject.toml`. The estate boundary spans four groups:
+`pyproject.toml`. The catalogue importer uses the following groups.
+
+- `ghillie.catalogue.import_service`, `ghillie.catalogue.reconciliation` and
+  `ghillie.catalogue.import_changes` belong to `application` because they own
+  import policy, row matching and change accounting.
+- The watcher and `ghillie.catalogue.import_actor` belong to `inbound_adapter`
+  because they translate repository events and broker jobs into imports.
+- `ghillie.catalogue.importer` belongs to `package_facade` because it re-exports
+  the public API. Keep this rule after the specific module prefixes.
+
+The estate boundary spans four groups:
 
 - `ghillie.estate.errors`, `ghillie.estate.models`, and `ghillie.estate.ports`
   are `domain_ports`; that group may import only `domain_ports`.

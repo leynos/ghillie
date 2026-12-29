@@ -19,6 +19,7 @@ from ghillie.catalogue import (
     Repository,
     RepositoryRecord,
 )
+from ghillie.catalogue.reconciliation import ensure_repository
 from tests.fixtures.catalogue_import import count_rows as _count_rows
 from tests.fixtures.catalogue_import import session_factory as session_factory
 
@@ -30,6 +31,23 @@ EXPECTED_COMPONENTS = 7
 EXPECTED_REPOS = 6
 EXPECTED_EDGES = 6
 EXPECTED_IMPORT_RECORDS = 2
+
+
+def test_importer_path_annotations_resolve_at_runtime() -> None:
+    """Public importer methods retain resolvable runtime annotations."""
+    import_path_hints = typ.get_type_hints(CatalogueImporter.import_path)
+    run_sync_hints = typ.get_type_hints(CatalogueImporter.run_sync)
+
+    assert import_path_hints["catalogue_path"] is Path, (
+        "import_path should accept a Path"
+    )
+    assert import_path_hints["return"] is CatalogueImportResult, (
+        "import_path should return an import result"
+    )
+    assert run_sync_hints["catalogue_path"] is Path, "run_sync should accept a Path"
+    assert run_sync_hints["return"] is CatalogueImportResult, (
+        "run_sync should return an import result"
+    )
 
 
 def test_importer_populates_and_idempotent(
@@ -341,7 +359,6 @@ def test_ensure_repository_normalises_documentation_paths(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """Check duplicate documentation paths are dropped in first-seen order."""
-    importer = CatalogueImporter(session_factory)
 
     async def _create_repo(doc_paths: list[str]) -> RepositoryRecord:
         """Ensure a repository is stored for the component with ``doc_paths``."""
@@ -357,9 +374,7 @@ def test_ensure_repository_normalises_documentation_paths(
                 ),
             )
             result = CatalogueImportResult("default", None)
-            repository = importer._ensure_repository(
-                session, repo_index, component, result
-            )
+            repository = ensure_repository(session, repo_index, component, result)
             assert repository is not None
             await session.flush()
             return repository
@@ -377,7 +392,6 @@ def test_ensure_repository_updates_documentation_paths(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """Check ensuring an existing repository updates its documentation paths."""
-    importer = CatalogueImporter(session_factory)
 
     async def _create_and_update_repo() -> tuple[
         CatalogueImportResult, CatalogueImportResult, list[str]
@@ -395,9 +409,7 @@ def test_ensure_repository_updates_documentation_paths(
                 ),
             )
             first_result = CatalogueImportResult("default", None)
-            repository = importer._ensure_repository(
-                session, repo_index, component, first_result
-            )
+            repository = ensure_repository(session, repo_index, component, first_result)
             assert repository is not None
             await session.flush()
 
@@ -407,7 +419,7 @@ def test_ensure_repository_updates_documentation_paths(
                 "docs/adrs/",
             ]
             second_result = CatalogueImportResult("default", None)
-            importer._ensure_repository(session, repo_index, component, second_result)
+            ensure_repository(session, repo_index, component, second_result)
             await session.flush()
 
             return first_result, second_result, repository.documentation_paths
@@ -573,4 +585,18 @@ def test_importer_keeps_the_estate_description_on_rename(
     assert estate.name == "Second Name", "rename should update the name"
     assert estate.description == "Maintained outside the catalogue", (
         "rename should keep the description"
+    )
+
+
+def test_apply_changes_updates_every_field_before_reporting_change() -> None:
+    """An early change must not short-circuit subsequent field assignments."""
+    from ghillie.catalogue.import_changes import apply_changes
+
+    project = ProjectRecord(key="alpha", name="Old", description="Old")
+    fields = {"name": "New", "description": None}
+    assert apply_changes(project, fields), "the first update should report changes"
+    assert project.name == "New", "the first field should be updated"
+    assert project.description is None, "the second field should be cleared"
+    assert not apply_changes(project, fields), (
+        "reapplying identical fields should do nothing"
     )
