@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from ghillie.catalogue import (
     CatalogueImporter,
@@ -14,49 +13,23 @@ from ghillie.catalogue import (
     CatalogueImportResult,
     CatalogueValidationError,
     Component,
-    ComponentEdgeRecord,
     ComponentRecord,
     Estate,
     ProjectRecord,
     Repository,
     RepositoryRecord,
-    init_catalogue_storage,
 )
+from tests.fixtures.catalogue_import import count_rows as _count_rows
+from tests.fixtures.catalogue_import import session_factory as session_factory
+
+if typ.TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 EXPECTED_PROJECTS = 2
 EXPECTED_COMPONENTS = 7
 EXPECTED_REPOS = 6
 EXPECTED_EDGES = 6
 EXPECTED_IMPORT_RECORDS = 2
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> typ.Iterator[async_sessionmaker[AsyncSession]]:
-    """Provide an async session factory bound to a temporary SQLite DB."""
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'catalogue.db'}")
-    asyncio.run(init_catalogue_storage(engine))
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    yield factory
-
-    asyncio.run(engine.dispose())
-
-
-def _count_rows(
-    session_factory: async_sessionmaker[AsyncSession],
-) -> tuple[int, int, int, int]:
-    """Return the row counts for projects, components, edges and repositories."""
-
-    async def _inner() -> tuple[int, int, int, int]:
-        """Count the catalogue rows in a fresh session."""
-        async with session_factory() as session:
-            projects = (await session.scalars(select(ProjectRecord))).all()
-            components = (await session.scalars(select(ComponentRecord))).all()
-            edges = (await session.scalars(select(ComponentEdgeRecord))).all()
-            repos = (await session.scalars(select(RepositoryRecord))).all()
-            return len(projects), len(components), len(edges), len(repos)
-
-    return asyncio.run(_inner())
 
 
 def test_importer_populates_and_idempotent(
@@ -449,6 +422,27 @@ def test_ensure_repository_updates_documentation_paths(
     ], "documentation_paths should update to the new normalized order"
 
 
+def _shared_repository_catalogue(directory: Path, key: str) -> Path:
+    """Give each estate its own project pointing at the same repository."""
+    path = directory / f"estate-{key}.yaml"
+    path.write_text(
+        f"""version: 1
+projects:
+  - key: {key}
+    name: {key.title()}
+    components:
+      - key: {key}-api
+        name: {key.title()} API
+        repository:
+          owner: org
+          name: shared-repo
+          default_branch: main
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
 def test_prune_respects_other_estates(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
@@ -456,41 +450,8 @@ def test_prune_respects_other_estates(
     importer_a = CatalogueImporter(session_factory, estate_key="alpha")
     importer_b = CatalogueImporter(session_factory, estate_key="beta")
 
-    catalogue_a = tmp_path / "estate-a.yaml"
-    catalogue_a.write_text(
-        """
-version: 1
-projects:
-  - key: alpha
-    name: Alpha
-    components:
-      - key: alpha-api
-        name: Alpha API
-        repository:
-          owner: org
-          name: shared-repo
-          default_branch: main
-""",
-        encoding="utf-8",
-    )
-
-    catalogue_b = tmp_path / "estate-b.yaml"
-    catalogue_b.write_text(
-        """
-version: 1
-projects:
-  - key: beta
-    name: Beta
-    components:
-      - key: beta-api
-        name: Beta API
-        repository:
-          owner: org
-          name: shared-repo
-          default_branch: main
-""",
-        encoding="utf-8",
-    )
+    catalogue_a = _shared_repository_catalogue(tmp_path, "alpha")
+    catalogue_b = _shared_repository_catalogue(tmp_path, "beta")
 
     asyncio.run(importer_a.import_path(catalogue_a, commit_sha="a1"))
     asyncio.run(importer_b.import_path(catalogue_b, commit_sha="b1"))
