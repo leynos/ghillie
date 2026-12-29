@@ -74,6 +74,21 @@ def _import_summary() -> CatalogueImportSummary:
     )
 
 
+def test_elapsed_seconds_uses_the_recorder_clock() -> None:
+    """Decode duration is an interval, independent of another clock's epoch."""
+    clock = _FixedClock()
+    clock.advance(10.0)
+    recorder = MutationRecorder(clock=clock)
+    mutation = recorder.begin_mutation(
+        operation="estate.import", estate_key="demo", commit_sha="c1", dry_run=False
+    )
+    clock.advance(0.25)
+
+    assert recorder.elapsed_seconds(mutation) == 0.25, (
+        "expected 0.25 seconds on the recorder's own clock"
+    )
+
+
 def test_record_mutation_escapes_request_fields_onto_one_line() -> None:
     """A hostile estate key or commit cannot forge a second record."""
     recorder = MutationRecorder()

@@ -233,9 +233,9 @@ The public `ghillie.catalogue.importer` module re-exports the import API. See
 the [importer boundaries](developers-guide.md#catalogue-importer) and
 [import instructions](users-guide.md#importing-a-catalogue-into-the-database).
 `import_service` owns transactions and idempotency, `reconciliation` applies
-changes using the field helpers and counters in `import_changes`, and
-`import_actor` owns Dramatiq registration and worker caching. The watcher
-enqueues jobs through this inbound adapter.
+changes using the field helpers in `import_changes` and counters in
+`import_result`, and `import_actor` owns Dramatiq registration and worker
+caching. The watcher enqueues jobs through this inbound adapter.
 
 - Catalogue files are parsed with a YAML 1.2 loader, so ambiguous scalars such
   as `on` stay as strings. This avoids silent type flips when repository
@@ -725,7 +725,7 @@ ghillie/
     persistence.py      # Only estate module importing sqlalchemy.exc
     translation.py      # Pure catalogue-validation translation
     observability.py    # MutationRecorder and the D21 record format
-    collaborators.py    # Injected importer factory, parser, and recorder
+    collaborators.py    # Driven catalogue and registry ports
   catalogue/
     queries.py          # Estate read queries over the catalogue tables
   storage_bootstrap.py  # init_all_storage(engine) opt-in schema creation
@@ -754,9 +754,8 @@ The following components are implemented:
   instances, worker processes, or replicas share no lock and can run operations
   for the same estate concurrently (D17). Each mutation emits one D21 record
   through `MutationRecorder` in `ghillie/estate/observability.py`. The
-  collaborators are concrete types rather than additional ports; a
-  decomposition into a read port and a registry port is proposed in
-  [issue #233](https://github.com/leynos/ghillie/issues/233).
+  composition root injects `CatalogueAdapter` and `RegistryAdapter` from
+  `adapters.py` through the `EstateCatalogue` and `EstateRegistry` protocols.
 - **On-demand report generation**
   (`POST /reports/repositories/{owner}/{name}`): Triggers report generation for
   a specific repository, using the same pipeline as scheduled reports. Returns
@@ -852,20 +851,24 @@ links back to this section.
 #### Driving port
 
 `ghillie.estate.ports.EstateManagement` is a `typing.Protocol` implemented by
-`ghillie.estate.service.EstateManagementService`, which composes a
-`CatalogueImporter`, a `RepositoryRegistryService`, and the read queries in
-`ghillie.catalogue.queries`. The alternative considered was to put the methods
-directly on `RepositoryRegistryService`, with concrete services in the
-resources: it would save about six files, but it couples the HTTP layer to
-catalogue and registry exceptions and leaves no single place for estate-key
-resolution, translation, locking, and logging. The port is kept because the
-task requires domain logic to be separated from adapters, and the service stays
-a thin coordinator.
+`ghillie.estate.service.EstateManagementService`, which coordinates the
+catalogue and registry through driven ports. Their adapters own importer
+construction, catalogue queries and registry calls. The alternative considered
+was to put the methods directly on `RepositoryRegistryService`, with concrete
+services in the resources: it would save about six files, but it couples the
+HTTP layer to catalogue and registry exceptions and leaves no single place for
+estate-key resolution, translation, locking, and logging. The port is kept
+because the task requires domain logic to be separated from adapters, and the
+service stays a thin coordinator.
 
-The adapters import only `ghillie.estate.ports`, `ghillie.estate.models`, and
-`ghillie.estate.errors`; the service, catalogue, and registry packages stay
-behind the port, which keeps the boundary checkable by Hecate and by the
-import-closure test (O6).
+The HTTP resources use `ghillie.estate.ports`, `ghillie.estate.models`, and
+`ghillie.estate.errors`. The HTTP decoder also uses the catalogue loader and
+validation modules to parse uploads before calling the port. Storage access
+stays in the driven catalogue and registry adapters. Hecate and the
+import-closure test (O6) check these boundaries. The runtime injects a single
+recorder into both the decoder and service. Its D21 duration starts at decode
+entry and includes dispatch. When adapters use separate recorders, only elapsed
+intervals cross clock origins.
 
 **Affected modules:** `ghillie/estate/ports.py`, `ghillie/estate/service.py`,
 `ghillie/estate/collaborators.py`, and `ghillie/catalogue/queries.py`.
@@ -958,12 +961,14 @@ re-raises, because `CancelledError` derives from `BaseException` and the
 record at all. Rendering and timing live in `MutationRecorder` in
 `ghillie/estate/observability.py`, which owns the record format, the outcome
 vocabulary (`succeeded`, `skipped`, `failed`, and `cancelled`), and the clock;
-the service decides only which outcome applies. The recorder is injected through
-`EstateCollaborators` beside the importer factory and the catalogue parser, so
-a test can replace one seam, including with a fixed clock that pins
-`duration_ms`, without the others. Keeping this out of
-`EstateManagementService` also keeps that class about orchestration, which the
-hosted Unit Architecture check asks for.
+the service decides which outcome applies after dispatch. Inject a recorder
+into the HTTP decoder and one into the service to test the two intervals
+independently. The decoder validates the key before parsing untrusted input.
+The service repeats the check because direct port callers bypass HTTP. For a
+rejection, failure or cancellation before dispatch, the decoder calls
+`record_pre_dispatch_failure` in `ghillie.estate.observability` to emit the
+single terminal record. After successful decoding, only the service records the
+mutation.
 
 **Affected modules:** `ghillie/estate/observability.py`,
 `ghillie/estate/collaborators.py`, and `ghillie/estate/service.py`.
@@ -1031,17 +1036,17 @@ settles the platform.
 
 #### Catalogue-import request value
 
-The port method is
-`import_catalogue(estate_key, request: CatalogueImportRequest)` rather than a
-five-argument signature. The four request fields travel together from the HTTP
-resource into the service, so grouping them removes a data clump and keeps the
-driven port inside the repository's parameter limits without a suppression. The
-frozen, slotted dataclass lives in `ghillie.estate.models`, so the port stays
-free of transport types. The API layer constructs it from the decoded body and
-the `dry_run` query flag. The service then parses `catalogue_yaml` into a
-`Catalogue`, resolves the estate name, and passes the parsed catalogue,
-`commit_sha`, and `dry_run` separately to the persistence boundary and the
-importer; the request object itself stops at the service.
+The port method `import_catalogue(estate_key, request: CatalogueImportRequest)`
+groups five fields in the request. The decoded catalogue, commit SHA, optional
+estate name, dry-run flag, and optional decode interval travel together from
+the HTTP resource to the service. Grouping them keeps the signature within the
+repository's parameter limits without a suppression. The frozen, slotted
+dataclass lives in `ghillie.estate.models`, so the port stays free of transport
+types. The API layer constructs it from the decoded body and the `dry_run`
+query flag. The HTTP adapter parses `catalogue_yaml` off the event loop before
+dispatch. The request carries the decoded `Catalogue` through the port. The
+service resolves the estate name under the estate lock and the catalogue
+adapter builds the importer.
 
 **Affected modules:** `ghillie/estate/models.py`, `ghillie/estate/ports.py`,
 `ghillie/estate/service.py`, and `ghillie/api/estate/resources.py`.
@@ -1068,7 +1073,7 @@ toggle ingestion without writing Python.
 
 **Architecture.** `ghillie.estate.ports.EstateManagement` is the driving port
 (D9). `ghillie.estate.service.EstateManagementService` implements it on top of
-`CatalogueImporter` and `RepositoryRegistryService`. The HTTP resources in
+`EstateCatalogue` and `EstateRegistry`. The HTTP resources in
 `ghillie/api/estate/resources.py` are the server adapter and call the port. The
 CLI in `ghillie/cli/commands/estate.py` is a separate client adapter: it calls
 the HTTP API and never the Python port, so the thin-client boundary stays

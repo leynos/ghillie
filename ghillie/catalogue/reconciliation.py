@@ -20,7 +20,7 @@ import msgspec
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from .import_changes import CatalogueImportResult, apply_changes, set_if_changed
+from .import_changes import apply_changes, set_if_changed
 from .storage import (
     ComponentEdgeRecord,
     ComponentRecord,
@@ -36,6 +36,7 @@ if typ.TYPE_CHECKING:
         AsyncSession,
     )
 
+    from .import_result import CatalogueImportResult
     from .models import Catalogue, Component, ComponentLink, Project
 
 

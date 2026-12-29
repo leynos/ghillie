@@ -173,10 +173,12 @@ def create_app() -> falcon.asgi.App:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from ghillie.api.factory import build_estate_service, build_reporting_service
+    from ghillie.estate.observability import MutationRecorder
 
     engine = create_async_engine(database_url)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    estate_service = build_estate_service(session_factory)
+    recorder = MutationRecorder()
+    estate_service = build_estate_service(session_factory, recorder=recorder)
 
     has_status_backend = bool(os.environ.get("GHILLIE_STATUS_MODEL_BACKEND"))
     reporting_service = (
@@ -195,6 +197,7 @@ def create_app() -> falcon.asgi.App:
         session_factory=session_factory,
         reporting_service=reporting_service,
         estate_service=estate_service,
+        estate_import_recorder=recorder,
         api_token=api_token,
         bootstrap_engine=engine if bootstrap is not None else None,
     )

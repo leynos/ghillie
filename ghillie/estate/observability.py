@@ -22,17 +22,23 @@ Follow one estate's imports in the log::
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import enum
 import time
 import typing as typ
 
+from ghillie.estate.models import DecodeTiming
 from ghillie.logging import get_logger, log_info
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ghillie.estate.models import CatalogueImportSummary, RegistrySyncSummary
+    from ghillie.estate.models import (
+        CatalogueImportRequest,
+        CatalogueImportSummary,
+        RegistrySyncSummary,
+    )
 
 logger = get_logger(__name__)
 
@@ -93,6 +99,27 @@ class MutationRecorder:
     ) -> None:
         """Store the clock used to time each attempt."""
         self._clock = clock
+        self._origin = object()
+
+    def decode_timing(self, record: MutationRecord) -> DecodeTiming:
+        """Snapshot the decoder's interval before handing off an import."""
+        return DecodeTiming(record.started, self.elapsed_seconds(record), self._origin)
+
+    def begin_import(
+        self, estate_key: str, request: CatalogueImportRequest
+    ) -> MutationRecord:
+        """Continue a decoded attempt without comparing unrelated clocks."""
+        timing = request.decode_timing
+        if timing is None:
+            started = self._clock()
+        elif timing.origin is self._origin:
+            started = timing.started
+        else:
+            # Independently composed adapters can only exchange intervals.
+            started = self._clock() - timing.elapsed
+        return MutationRecord(
+            "estate.import", estate_key, request.commit_sha, request.dry_run, started
+        )
 
     def begin_mutation(
         self,
@@ -154,6 +181,22 @@ class MutationRecorder:
             enabled=enabled,
             started=self._clock(),
         )
+
+    def elapsed_seconds(self, record: MutationRecord) -> float:
+        """Measure an adapter interval on this recorder's own clock.
+
+        Parameters
+        ----------
+        record:
+            Mutation record created with this same recorder and clock.
+
+        Returns
+        -------
+        float
+            Elapsed seconds since the record began.
+
+        """
+        return self._clock() - record.started
 
     def record_mutation(
         self,
@@ -230,6 +273,32 @@ class MutationRecorder:
     def _elapsed_ms(self, started: float) -> float:
         """Return the milliseconds elapsed since *started*."""
         return (self._clock() - started) * 1000
+
+
+def record_pre_dispatch_failure(
+    recorder: MutationRecorder,
+    record: MutationRecord,
+    error: Exception | asyncio.CancelledError,
+) -> None:
+    """Record one D21 outcome when decoding prevents service dispatch.
+
+    Parameters
+    ----------
+    recorder:
+        Recorder that began the pre-dispatch attempt.
+    record:
+        Attempt metadata and start instant from that recorder.
+    error:
+        Failure or cancellation that stopped decoding. Its public class is
+        logged without including private exception details.
+
+    """
+    match error:
+        case asyncio.CancelledError():
+            outcome = MutationOutcome.CANCELLED
+        case _:
+            outcome = MutationOutcome.FAILED
+    recorder.record_mutation(record, outcome=outcome, details=failure_details(error))
 
 
 def import_details(summary: CatalogueImportSummary) -> str:

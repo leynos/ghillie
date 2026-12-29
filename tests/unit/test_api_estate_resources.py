@@ -7,17 +7,27 @@ is covered by ``test_api_estate_errors.py``; repository listing and ingestion
 toggles are covered by ``test_api_repository_resources.py``.
 """
 
+import asyncio
 import datetime as dt
 import http
 import json
 import typing as typ
+from unittest import mock
 
 import httpx
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from ghillie.api.app import AppDependencies, create_app
+from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.estate.models import EstateSummary, PageRequest
-from tests.unit.estate_test_helpers import FakeEstateManagement, build_estate_client
+from tests.helpers.femtologging_capture import capture_femto_logs
+from tests.unit.estate_test_helpers import (
+    FakeEstateManagement,
+    build_estate_client,
+    catalogue_document,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -192,8 +202,33 @@ def test_list_estates_rejects_a_repeated_query_parameter(
 _IMPORT_BODY = {
     "commit_sha": "c1",
     "estate_name": "Demo",
-    "catalogue_yaml": "version: 1\n",
+    "catalogue_yaml": catalogue_document(),
 }
+
+
+def test_cancellation_during_decode_never_dispatches_import(
+    client: falcon.testing.TestClient,
+    service: FakeEstateManagement,
+) -> None:
+    """Record one cancelled parse without entering the estate service."""
+
+    async def cancel(_parser: object, _document: str) -> typ.Never:
+        """Simulate cancellation while the parser is off the event loop."""
+        raise asyncio.CancelledError
+
+    with (
+        mock.patch("ghillie.api.estate.decode.asyncio.to_thread", cancel),
+        capture_femto_logs("ghillie.estate.observability") as logs,
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            client.simulate_post("/estates/demo/catalogue-import", json=_IMPORT_BODY)
+        logs.wait_for_timeout()
+    assert service.imports == [], "cancelled decoding must not dispatch an import"
+    lines = [
+        record.message for record in logs.records if "estate.import" in record.message
+    ]
+    assert len(lines) == 1, "cancelled decoding needs one terminal D21 record"
+    assert "outcome=cancelled" in lines[0], "record must name cancellation"
 
 
 def test_import_returns_the_documented_envelope(
@@ -212,7 +247,7 @@ def test_import_returns_the_documented_envelope(
     assert service.imports == [
         {
             "estate_key": "demo",
-            "catalogue_yaml": "version: 1\n",
+            "catalogue": parse_catalogue_text(catalogue_document()),
             "commit_sha": "c1",
             "estate_name": "Demo",
             "dry_run": False,
@@ -240,7 +275,11 @@ def test_import_accepts_a_null_estate_name(
     """``estate_name`` is optional and may be null."""
     result = client.simulate_post(
         "/estates/demo/catalogue-import",
-        json={"commit_sha": "c1", "estate_name": None, "catalogue_yaml": "x"},
+        json={
+            "commit_sha": "c1",
+            "estate_name": None,
+            "catalogue_yaml": catalogue_document(),
+        },
     )
 
     assert result.status_code == http.HTTPStatus.OK, (
@@ -324,23 +363,35 @@ def test_import_rejects_a_body_over_the_limit_by_content_length(
     assert service.imports == [], "invalid input should not reach the service"
 
 
-def _import_body_of_size(size: int) -> bytes:
+def _import_body_of_size(size: int, *, unit: str = "é\n#") -> bytes:
     """Return a JSON import body whose serialized form is exactly *size* bytes.
 
     The padding mixes a multibyte character with a JSON-escaped newline, so the
     body's character count is well below its byte count. A limit enforced on
     characters instead of bytes would therefore accept an oversized body.
     """
-    body = {"commit_sha": "c1", "catalogue_yaml": ""}
+    body = {"commit_sha": "c1", "catalogue_yaml": catalogue_document() + "#"}
     padding = size - len(json.dumps(body, ensure_ascii=False).encode())
     assert padding >= 0, "the requested size must fit the envelope"
-    unit = "é\n"
+    assert unit, "padding must make progress"
     unit_bytes = len(json.dumps(unit, ensure_ascii=False).encode()) - 2
     repeats, remainder = divmod(padding, unit_bytes)
-    body["catalogue_yaml"] = unit * repeats + "x" * remainder
+    body["catalogue_yaml"] += unit * repeats + "x" * remainder
     encoded = json.dumps(body, ensure_ascii=False).encode()
     assert len(encoded) == size, "the helper must hit the requested byte size"
     return encoded
+
+
+@given(
+    text=st.text(alphabet='é水🌲\\"\n# ', max_size=16),
+    size=st.integers(min_value=2048, max_value=4096),
+)
+def test_import_body_padding_preserves_byte_length(text: str, size: int) -> None:
+    """Exercise UTF-8 and JSON escaping together at arbitrary byte boundaries."""
+    unit = f"é\n#{text}"
+    encoded = _import_body_of_size(size, unit=unit)
+    assert len(encoded) == size, "padding must count encoded bytes"
+    assert unit in json.loads(encoded)["catalogue_yaml"], "padding must survive JSON"
 
 
 @pytest.mark.parametrize("offset", [-1, 0, 1])
@@ -430,7 +481,7 @@ async def test_import_accepts_a_body_split_across_chunks() -> None:
     assert service.imports == [
         {
             "estate_key": "demo",
-            "catalogue_yaml": "version: 1\n",
+            "catalogue": parse_catalogue_text(catalogue_document()),
             "commit_sha": "c1",
             "estate_name": "Demo",
             "dry_run": False,

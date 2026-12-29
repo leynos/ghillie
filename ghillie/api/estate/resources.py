@@ -1,5 +1,6 @@
 """Falcon resources for the estate-management endpoints (D1, D5, D6, D8).
 
+The import resource decodes the upload before dispatch.
 The resources translate HTTP into calls on
 :class:`ghillie.estate.ports.EstateManagement` and back. They never import
 catalogue, registry, or SQLAlchemy modules: every failure they can see is an
@@ -15,6 +16,7 @@ import falcon
 import msgspec
 
 from ghillie.api.errors import InvalidInputError, PayloadTooLargeError
+from ghillie.api.estate.decode import DecodeDependencies, decode_import
 from ghillie.api.estate.schemas import (
     CatalogueImportResponse,
     CountResponse,
@@ -30,7 +32,6 @@ from ghillie.api.estate.schemas import (
 )
 from ghillie.estate.models import (
     DEFAULT_PAGE_LIMIT,
-    CatalogueImportRequest,
     CatalogueImportSummary,
     CountSummary,
     EstateSummary,
@@ -41,6 +42,7 @@ from ghillie.estate.models import (
     RepositoryPage,
     RepositoryQuery,
 )
+from ghillie.estate.observability import MutationRecorder
 
 if typ.TYPE_CHECKING:
     from falcon.asgi import Request, Response
@@ -313,9 +315,12 @@ class EstateCollectionResource:
 class CatalogueImportResource:
     """Resource for ``POST /estates/{estate_key}/catalogue-import``."""
 
-    def __init__(self, *, estates: EstateManagement) -> None:
+    def __init__(
+        self, *, estates: EstateManagement, recorder: MutationRecorder | None = None
+    ) -> None:
         """Store the estate-management port."""
         self._estates = estates
+        self._recorder = recorder if recorder is not None else MutationRecorder()
 
     async def on_post(
         self,
@@ -358,11 +363,11 @@ class CatalogueImportResource:
         body = _decode_body(await _read_body(req), ImportCatalogueRequest)
         summary = await self._estates.import_catalogue(
             estate_key,
-            CatalogueImportRequest(
-                catalogue_yaml=body.catalogue_yaml,
-                commit_sha=body.commit_sha,
-                estate_name=body.estate_name,
+            await decode_import(
+                estate_key,
+                body,
                 dry_run=_flag_param(req, "dry_run"),
+                dependencies=DecodeDependencies(self._recorder),
             ),
         )
         resp.media = msgspec.to_builtins(_import_response(summary))

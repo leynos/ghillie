@@ -223,12 +223,15 @@ reason = "Skylos's liveness graph does not resolve these module-private helpers 
 type = "method"
 full_name = [
     "ghillie.estate.observability.MutationRecorder._elapsed_ms",
+    "ghillie.estate.observability.MutationRecorder.begin_import",
+    "ghillie.estate.observability.MutationRecorder.decode_timing",
+    "ghillie.estate.observability.MutationRecorder.elapsed_seconds",
     "ghillie.estate.observability.MutationRecorder.begin_mutation",
     "ghillie.estate.observability.MutationRecorder.begin_toggle",
     "ghillie.estate.observability.MutationRecorder.record_mutation",
     "ghillie.estate.observability.MutationRecorder.record_toggle",
 ]
-reason = "Skylos's liveness graph does not follow the qualified instance-attribute calls the async EstateManagementService methods make through their injected MutationRecorder; every name has a verified runtime caller in that class, and _elapsed_ms is reached only by the recorder's own record methods."
+reason = "Skylos misses the injected recorder. EstateManagementService calls begin_import and the mutation and toggle methods. decode_import calls decode_timing, which calls elapsed_seconds. Both record methods call _elapsed_ms."
 
 
 [[tool.skylos.dead_code.entrypoints]]
@@ -306,6 +309,8 @@ name = "domain_ports"
 prefixes = [
     "ghillie.common",
     "ghillie.catalogue.models",
+    "ghillie.catalogue.import_result",
+    "ghillie.estate.collaborators",
     "ghillie.estate.errors",
     "ghillie.estate.models",
     "ghillie.estate.ports",
@@ -329,6 +334,7 @@ prefixes = [
     "ghillie.catalogue.queries",
     "ghillie.catalogue.storage",
     "ghillie.estate.persistence",
+    "ghillie.estate.adapters",
     "ghillie.github.client",
     "ghillie.gold.storage",
     "ghillie.reporting.filesystem_sink",

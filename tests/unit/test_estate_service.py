@@ -8,9 +8,11 @@ toggle behaviour live in ``test_estate_service_queries.py``.
 
 import asyncio
 import gc
+import http
 import typing as typ
 import weakref
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import (
@@ -20,17 +22,22 @@ from sqlalchemy.exc import (
     SQLAlchemyError,
 )
 
+from ghillie.api.app import AppDependencies, create_app
+from ghillie.api.estate.decode import DecodeDependencies, decode_import
+from ghillie.api.estate.schemas import ImportCatalogueRequest
+from ghillie.api.factory import build_estate_service
 from ghillie.catalogue.importer import CatalogueImporter, CatalogueImportResult
 from ghillie.catalogue.loader import parse_catalogue_text
 from ghillie.catalogue.storage import Estate, ProjectRecord
 from ghillie.catalogue.validation import CatalogueValidationError
-from ghillie.estate.collaborators import EstateCollaborators
+from ghillie.estate.adapters import CatalogueAdapter, RegistryAdapter
 from ghillie.estate.errors import (
     CatalogueRejectedError,
     EstateConflictError,
     InvalidEstateKeyError,
     StorageUnavailableError,
 )
+from ghillie.estate.models import CatalogueImportRequest
 from ghillie.estate.observability import MutationRecorder
 from ghillie.estate.service import EstateManagementService
 from tests.helpers.femtologging_capture import capture_femto_logs
@@ -579,11 +586,8 @@ class _TickingClock:
 
 
 @pytest.mark.asyncio
-async def test_a_substituted_catalogue_parser_is_used(
-    session_factory: async_sessionmaker[AsyncSession],
-    registry: RepositoryRegistryService,
-) -> None:
-    """The parser is a constructor seam rather than a module global."""
+async def test_a_substituted_catalogue_parser_is_used() -> None:
+    """Decode the upload with the adapter parser."""
     parsed: list[str] = []
 
     def _parse(document: str) -> Catalogue:
@@ -591,13 +595,12 @@ async def test_a_substituted_catalogue_parser_is_used(
         parsed.append(document)
         return parse_catalogue_text(document)
 
-    service = EstateManagementService(
-        session_factory,
-        registry=registry,
-        collaborators=EstateCollaborators(parse_catalogue=_parse),
+    await decode_import(
+        "demo",
+        ImportCatalogueRequest(catalogue_yaml=catalogue_document(), commit_sha="c1"),
+        dry_run=False,
+        dependencies=DecodeDependencies(MutationRecorder(), _parse),
     )
-
-    await import_catalogue(service)
 
     assert parsed == [catalogue_document()], (
         "the injected parser should receive the request's document"
@@ -625,9 +628,8 @@ async def test_a_substituted_importer_factory_builds_the_importer(
         )
 
     service = EstateManagementService(
-        session_factory,
-        registry=registry,
-        collaborators=EstateCollaborators(importer_factory=_build),
+        CatalogueAdapter(session_factory, importer_factory=_build),
+        registry=RegistryAdapter(registry),
     )
 
     summary = await import_catalogue(service, estate_name="Injected")
@@ -644,16 +646,80 @@ async def test_the_service_times_records_with_the_injected_clock(
     """A substituted clock pins the duration on the service's record."""
     clock = _TickingClock(step=0.25)
     service = EstateManagementService(
-        session_factory,
-        registry=registry,
-        collaborators=EstateCollaborators(recorder=MutationRecorder(clock=clock)),
+        CatalogueAdapter(session_factory),
+        registry=RegistryAdapter(registry),
+        recorder=MutationRecorder(clock=clock),
     )
 
     with capture_femto_logs("ghillie.estate.observability") as logs:
-        await import_catalogue(service)
+        request = CatalogueImportRequest(
+            parse_catalogue_text(catalogue_document()), "c1"
+        )
+        await service.import_catalogue("demo", request)
         logs.wait_for_timeout()
 
     [line] = _mutation_lines(logs, "estate.import")
     assert "duration_ms=250.0" in line, (
         "the record should take its duration from the injected clock"
     )
+
+
+@pytest.mark.asyncio
+async def test_import_duration_includes_successful_decode(
+    session_factory: async_sessionmaker[AsyncSession],
+    registry: RepositoryRegistryService,
+) -> None:
+    """HTTP parsing and service clocks need no shared epoch or recorder."""
+    decode_clock = _TickingClock(step=0.25)
+    for _ in range(4):
+        decode_clock()
+    decode_recorder = MutationRecorder(clock=decode_clock)
+    service_recorder = MutationRecorder(clock=_TickingClock(step=0.5))
+    service = EstateManagementService(
+        CatalogueAdapter(session_factory),
+        registry=RegistryAdapter(registry),
+        recorder=service_recorder,
+    )
+    app = create_app(
+        AppDependencies(estate_service=service, estate_import_recorder=decode_recorder)
+    )
+    transport = httpx.ASGITransport(app=typ.cast("typ.Any", app))
+    with capture_femto_logs("ghillie.estate.observability") as logs:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/estates/demo/catalogue-import",
+                json={"catalogue_yaml": catalogue_document(), "commit_sha": "c1"},
+            )
+        logs.wait_for_timeout()
+
+    assert response.status_code == http.HTTPStatus.OK, "import should succeed"
+    [line] = _mutation_lines(logs, "estate.import")
+    assert "duration_ms=750.0" in line, "duration should add both clock intervals"
+
+
+@pytest.mark.asyncio
+async def test_factory_recorder_covers_the_whole_http_attempt(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """A shared recorder must time the complete request across dispatch."""
+    ticks = iter((100.0, 100.125, 100.75))
+    recorder = MutationRecorder(clock=ticks.__next__)
+    service = build_estate_service(session_factory, recorder=recorder)
+    app = create_app(
+        AppDependencies(estate_service=service, estate_import_recorder=recorder)
+    )
+    transport = httpx.ASGITransport(app=typ.cast("typ.Any", app))
+    with capture_femto_logs("ghillie.estate.observability") as logs:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/estates/demo/catalogue-import",
+                json={"catalogue_yaml": catalogue_document(), "commit_sha": "c1"},
+            )
+        logs.wait_for_timeout()
+    assert response.status_code == http.HTTPStatus.OK, "factory import must succeed"
+    [line] = _mutation_lines(logs, "estate.import")
+    assert "duration_ms=750.0" in line, "measure from decode start to service exit"
