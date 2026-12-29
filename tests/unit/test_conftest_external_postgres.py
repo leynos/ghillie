@@ -26,12 +26,14 @@ _UNREACHABLE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:1/ghillie_t
 _RESET_PROBE_TABLE = "reset_probe"
 
 
-def _worker_fixture() -> typ.Callable[[pytest.Config], str | None]:
+def _worker_fixture() -> typ.Callable[[pytest.Config], worker_database.Worker | None]:
     """Return the fixture's undecorated function for direct contract tests."""
     wrapped = inspect.unwrap(
-        typ.cast("typ.Callable[..., object]", conftest.worker_pglite_url)
+        typ.cast("typ.Callable[..., object]", conftest.worker_pglite)
     )
-    return typ.cast("typ.Callable[[pytest.Config], str | None]", wrapped)
+    return typ.cast(
+        "typ.Callable[[pytest.Config], worker_database.Worker | None]", wrapped
+    )
 
 
 def _session_factory_fixture() -> typ.Callable[..., typ.AsyncIterator[object]]:
@@ -184,9 +186,11 @@ def test_local_worker_engine_disables_tls_and_connection_pooling(
     engine = worker_database.local_engine("sqlite+aiosqlite://")
 
     try:
-        assert observed["connect_args"] == {"ssl": False}, (
-            "the private bridge must not attempt TLS"
-        )
+        assert observed["connect_args"] == {
+            "ssl": False,
+            "statement_cache_size": 0,
+            "prepared_statement_cache_size": 0,
+        }, "the private bridge must not attempt TLS"
         assert observed["poolclass"] is NullPool, (
             "local sockets cannot move between asyncio event loops"
         )
@@ -214,7 +218,8 @@ async def test_session_factory_propagates_local_schema_reset_failure(
     monkeypatch.setattr(conftest, "_setup_sqlite", sqlite_setup)
 
     session_factory = _session_factory_fixture()(
-        tmp_path, "postgresql+asyncpg://worker"
+        tmp_path,
+        worker_database.Worker("postgresql+asyncpg://worker", mock.MagicMock()),
     )
     with pytest.raises(OSError, match="schema reset failed"):
         await anext(session_factory)
@@ -232,16 +237,18 @@ def test_successful_worker_start_registers_manager_cleanup(
     manager = mock.MagicMock()
     manager.__enter__.return_value = manager
 
-    def start_worker(stack: contextlib.ExitStack) -> str:
+    def start_worker(stack: contextlib.ExitStack) -> worker_database.Worker:
         """Attach a manager whose cleanup can be checked."""
         stack.enter_context(manager)
-        return "postgresql+asyncpg://worker"
+        return worker_database.Worker("postgresql+asyncpg://worker", manager)
 
     config.stash[conftest.WORKER_START] = start_worker
     monkeypatch.setenv("GHILLIE_TEST_DB", "pglite")
     monkeypatch.setattr(conftest, "_PGLITE_AVAILABLE", True)
 
-    assert conftest._provision_worker(config) == "postgresql+asyncpg://worker", (
+    worker = conftest._provision_worker(config)
+    assert worker is not None, "a successful start should retain its owner"
+    assert worker.url == "postgresql+asyncpg://worker", (
         "pytest should retain the selected worker URL"
     )
 
@@ -271,7 +278,9 @@ def test_unrun_database_fixtures_do_not_start_pglite(
         numprocesses=2 if mode == "controller" else 0,
     )
     item = mock.Mock(spec=pytest.Function)
-    item.fixturenames = [] if mode == "selection" else ["worker_pglite_url"]
+    item.fixturenames = (
+        [] if mode == "selection" else ["worker_pglite_url", "worker_pglite"]
+    )
     provision = mock.Mock()
     monkeypatch.setattr(conftest, "_provision_worker", provision)
     conftest.pytest_collection_modifyitems(config, [item])
@@ -510,9 +519,8 @@ def test_workers_use_private_socket_directories() -> None:
             make_url(
                 worker_database.start_worker(
                     stack,
-                    manager_factory=manager_factory,
-                    probe=probe,
-                )
+                    bridge=worker_database.WorkerBridge(manager_factory, probe),
+                ).url
             )
             for _ in range(2)
         ]
@@ -523,9 +531,10 @@ def test_workers_use_private_socket_directories() -> None:
         ):
             config = call.args[0]
             assert directory.is_dir(), "the private directory must survive startup"
-            assert Path(config.socket_path) == directory / ".s.PGSQL.5432", (
-                "the client and server must use the same worker directory"
-            )
+            assert (
+                Path(config.socket_path).resolve()
+                == directory.resolve() / ".s.PGSQL.5432"
+            ), "the client and server must use the same worker directory"
     assert not any(path.exists() for path in directories), "worker sockets must close"
 
 
@@ -554,8 +563,31 @@ def test_worker_start_timeout_closes_the_entered_manager(
     with pytest.raises(TimeoutError), contextlib.ExitStack() as stack:
         worker_database.start_worker(
             stack,
-            manager_factory=lambda _config: manager,
-            probe=probe,
+            bridge=worker_database.WorkerBridge(lambda _config: manager, probe),
         )
 
-    manager.__exit__.assert_called_once()
+    manager.stop.assert_called_once()
+
+
+@pytest.mark.skipif(not conftest._PGLITE_AVAILABLE, reason="requires Phlump")
+@pytest.mark.parametrize("offline", [True, False])
+def test_worker_offline_policy(
+    monkeypatch: pytest.MonkeyPatch, *, offline: bool
+) -> None:
+    """Only the pytest adapter interprets the cache policy environment."""
+    import py_pglite
+
+    if offline:
+        monkeypatch.setenv("GHILLIE_PGLITE_OFFLINE", "1")
+    else:
+        monkeypatch.delenv("GHILLIE_PGLITE_OFFLINE", raising=False)
+    factory = mock.MagicMock()
+    monkeypatch.setattr(py_pglite, "PGliteManager", factory)
+    monkeypatch.setattr(worker_database, "probe_worker", mock.AsyncMock())
+    with contextlib.ExitStack() as stack:
+        worker = conftest.start_configured_worker(stack)
+        assert factory.call_args.args[0].dependency_offline is offline
+        assert worker.database.recycle_after == 400
+        direct = worker_database.start_worker(stack, dependency_offline=not offline)
+        assert direct.database.recycle_after == 400
+        assert factory.call_args.args[0].dependency_offline is not offline
