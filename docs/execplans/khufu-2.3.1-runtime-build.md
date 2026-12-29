@@ -707,16 +707,16 @@ per-attempt inactivity limit and sleep bound. Bound the whole response read
 without leaving background activity or disturbing a process-wide alarm.
 Preserve ordinary test and in-image behaviour.
 
-- [ ] Demonstrate late success on the old probe. Use a real loopback response
+- [x] Demonstrate late success on the old probe. Use a real loopback response
   with header fragments delivered within each inactivity timeout but over the
   overall deadline. Require bounded elapsed time and the specific timeout
   diagnostic. Exercise a refused connection followed by success and persistent
   refusal. Verify cleanup independently of assertion success.
-- [ ] Check the timestamp when the complete response headers arrive.
+- [x] Check the timestamp when the complete response headers arrive.
   Prove the tests fail if late success is accepted or refusal retry removed.
   Keep the shared in-image and ordinary test path. Revert the change if it
   masks an error, leaks a socket or weakens an earlier assertion.
-- [ ] Repeat the ordinary gates and the warm operator procedure above.
+- [x] Repeat the ordinary gates and the warm operator procedure above.
   Record results before reassessment. Keep cold qualification separate.
 
 ```sh
@@ -733,3 +733,30 @@ the captured socket and mark expiry before shutdown. Cancel and join the timer
 on every exit. Check the clock independently after receiving headers. Preserve
 unrelated protocol errors. Verify a blocked reader wakes and no timer or server
 thread remains after the test.
+
+### Late response verification
+
+The original probe accepted a trickled HTTP 200 after the deadline. The new
+test failed while 12 other cases passed. A first repair swallowed an expiry
+during the last persistent read. Reporting that expiry as a timeout preserves
+the socket diagnostic. On Python tree
+`ccec025b48bf5ecff16d77596a8faebe29b3367a`, the focused command above passed 33
+cases using the worktree interpreter. Scoped Ruff and ty passed.
+
+Three independent mutations in a private export exited 1. Removing the clock
+comparison accepted the partial HTTP 200 after socket shutdown. Delaying the
+timer by four seconds broke the elapsed-time bound. Removing connection refusal
+handling broke both refusal cases. Restoring the source passed all 13 readiness
+cases.
+
+The warm offline operator replay on that tree passed one case in 13.36 seconds
+without skips. Both containers, the tag and image
+`387a8652e866b0465e552f93608319a73e3a46aade078eedb74825342e73de8a` were absent
+after teardown. The pre-existing builder remained intact. The operator receipt
+has SHA-256 `206b42ee484fcdd2a7748f363d37549bfefad23ae7eded9b5745970f11e244a1`.
+
+All eight sequential gates above exited zero on tree
+`6dae43aed5622a3f3fcd771204fd900e24510960`. Only this plan changed since the
+operator replay. The suite passed 1,792 tests and 12 snapshots with nine skips
+and two warnings. Cold compilation, database access and report generation
+remain separate qualification steps.

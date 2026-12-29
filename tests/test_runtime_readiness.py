@@ -9,6 +9,7 @@ import re
 import select
 import socket
 import struct
+import threading
 import time
 import typing as typ
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +25,14 @@ if typ.TYPE_CHECKING:
 
 _LOOPBACK = "127.0.0.1"
 _FAILURE = "Ghillie did not serve HTTP 200 on /health"
-_FAULTS = ("request-reset", "request-timeout", "read-reset", "read-timeout", "busy")
+_FAULTS = (
+    "request-reset",
+    "request-timeout",
+    "read-reset",
+    "read-timeout",
+    "refused",
+    "busy",
+)
 
 
 def _reset(peer: socket.socket) -> None:
@@ -44,7 +52,9 @@ def _respond(listener: socket.socket, action: str) -> None:
             assert chunk, "Readiness client closed before sending headers"
             request += chunk
         assert request.startswith(b"GET /health HTTP/1.1\r\n"), "Wrong probe request"
-        if action == "read-reset":
+        if action == "trickle":
+            _trickle(peer)
+        elif action == "read-reset":
             _reset(peer)
         elif action == "read-timeout":
             assert not peer.recv(1), "Client sent extra data while awaiting status"
@@ -77,7 +87,8 @@ class _Server:
         with socket.socket() as listener, contextlib.ExitStack() as stack:
             listener.bind((_LOOPBACK, 0))
             listener.settimeout(3)
-            listener.listen(0)
+            if action != "refused":
+                listener.listen(0)
             client = HTTPConnection(
                 _LOOPBACK, listener.getsockname()[1], timeout=timeout
             )
@@ -97,6 +108,8 @@ class _Server:
         action: str,
     ) -> None:
         """Force request failures before any server response can be read."""
+        if action == "refused":
+            return
         if action == "request-reset":
             client.connect()
             peer, _ = listener.accept()
@@ -122,7 +135,7 @@ def test_transient(action: str) -> None:
     if action == "busy":
         assert not server.errors, "HTTP 503 control never reached status handling"
     else:
-        expected = TimeoutError if action.endswith("timeout") else ConnectionResetError
+        expected = _expected_error(action)
         assert server.errors == [expected], "Expected socket fault did not occur"
 
 
@@ -137,5 +150,36 @@ def test_persistent(action: str) -> None:
     assert 0.45 <= elapsed < 2, "Probe ignored its monotonic deadline"
     assert 1 < server.attempts <= 16, "Persistent failure escaped the retry bound"
     if action != "busy":
-        expected = TimeoutError if action.endswith("timeout") else ConnectionResetError
+        expected = _expected_error(action)
         assert server.errors == [expected] * server.attempts, "Unexpected socket result"
+
+
+def _expected_error(action: str) -> type[OSError]:
+    """Distinguish a real connection refusal from a reset or timeout."""
+    if action == "refused":
+        return ConnectionRefusedError
+    return TimeoutError if action.endswith("timeout") else ConnectionResetError
+
+
+def _trickle(peer: socket.socket) -> None:
+    """Supply a valid response too slowly for the overall startup window."""
+    peer.sendall(b"HTTP/1.1 200 OK\r\n")
+    for _ in range(40):
+        if select.select([peer], [], [], 0.05)[0]:
+            assert not peer.recv(1), "Unexpected second request"
+            return
+        peer.sendall(b"X-Pulse: 1\r\n")
+    peer.sendall(b"Content-Length: 0\r\n\r\n")
+
+
+def test_late_headers() -> None:
+    """Reject late success even while the response makes steady progress."""
+    server = _Server("trickle")
+    before = set(threading.enumerate())
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match=f"^{re.escape(_FAILURE)}$"):
+        wait_ready(server.connect, window=0.6, timeout=0.4)
+    elapsed = time.monotonic() - started
+    assert 0.6 <= elapsed < 1.7, "Header progress defeated the startup deadline"
+    assert server.attempts == 1, "Late response caused an extra attempt"
+    assert not set(threading.enumerate()) - before, "Probe leaked a thread"
