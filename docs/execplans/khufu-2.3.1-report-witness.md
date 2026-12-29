@@ -19,8 +19,13 @@ rejecting the configured response, ignoring HTTP status and ignoring a changed
 model each failed one provider check. Killing immediately failed the normal
 exit check. Omitting the fallback kill timed out on the child that ignored
 SIGTERM. The fixture checks the actual exit signal before emergency cleanup.
-The changes use 124 of 150 additional Python lines since `96fc46bc` and 199 net
-Python lines against `61efa55b`.
+
+Following review 6543902859, three module docstrings now describe the fixture,
+strict asyncio checks and feature binding. Against `81dd0fb7`, the syntax trees
+match after excluding the module docstrings. All bytes after those docstrings
+also match. The required strict-mode run again passed all 20 tests with zero
+skips, failures or errors in JUnit. The changes use 131 of 150 additional
+Python lines since `96fc46bc` and 206 net Python lines against `61efa55b`.
 
 ## Purpose and observable outcome
 

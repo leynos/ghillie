@@ -1,10 +1,14 @@
 """VidaiMock fixture for LLM integration testing.
 
-This module provides a session-scoped pytest fixture that starts VidaiMock
-on loopback for the OpenAI status model tests and feature steps. It checks
-the isolated provider response before yielding the endpoint and reaps the
-child even when setup fails. A missing executable skips optional tests and
-fails runs that set VIDAIMOCK_REQUIRED=1.
+The session-scoped vidaimock_server fixture serves test_openai_vidaimock.py
+and the LLM steps in test_llm_integration_steps.py. A missing executable
+skips optional tests but fails runs with VIDAIMOCK_REQUIRED=1. The fixture
+writes an isolated provider configuration and requires HTTP 200 with the
+complete configured JSON body before yielding the loopback URL.
+
+On setup failure or session teardown it terminates and reaps the child,
+using SIGKILL if SIGTERM times out. The controls in test_vidaimock_fixture.py
+exercise provider selection, required mode and process cleanup.
 """
 
 from __future__ import annotations

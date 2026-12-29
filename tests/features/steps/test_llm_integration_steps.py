@@ -1,9 +1,10 @@
 """Exercise the report model through the LLM integration feature.
 
-These steps supply repository evidence to the OpenAI-compatible client and
-check its responses against the loopback VidaiMock fixture. The timeout
-scenario injects a transport failure and checks the attempted request and
-the exception chain without waiting for a real network timeout.
+These steps bind tests/features/llm_integration.feature and pass repository
+evidence to the OpenAI-compatible client. The timeout step uses the loopback
+vidaimock_server fixture from tests/integration/conftest.py to identify the
+expected chat-completion POST. An injected transport timeout must surface as
+OpenAIAPIError with an httpx.TimeoutException cause for that exact request.
 """
 
 from __future__ import annotations

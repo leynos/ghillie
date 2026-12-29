@@ -1,8 +1,10 @@
 """Verify the OpenAI status model against the configured VidaiMock provider.
 
-The integration fixture supplies a loopback endpoint for real client requests.
-These tests pass repository evidence through the model and check the returned
-report, including the exact summary selected by the simulator configuration.
+Under strict asyncio mode these tests use the loopback vidaimock_server
+fixture from tests/integration/conftest.py. They check a repository inference
+round trip, the configured status and highlights, StatusModel protocol
+conformance, use of the configured endpoint and parsing of the exact
+simulator summary into a RepositoryStatusResult.
 """
 
 from __future__ import annotations
