@@ -25,6 +25,7 @@ Sync an estate and inspect the result::
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import time
 import typing as typ
@@ -64,6 +65,7 @@ from ghillie.registry.storage import (
     insert_ignoring_duplicates,
     insert_plainly,
 )
+from ghillie.signals import sink
 from ghillie.silver.storage import Repository
 
 if typ.TYPE_CHECKING:
@@ -91,8 +93,51 @@ class SyncOptions:
 
     dry_run: bool = False
     now: cabc.Callable[[], dt.datetime] = utcnow
+    monotonic: cabc.Callable[[], float] = time.perf_counter
     upsert_strategy: UpsertStrategy = dataclasses.field(
         default_factory=lambda: _DEFAULT_UPSERT_STRATEGY
+    )
+
+
+def _record_totals(result: SyncResult, elapsed: float, *, dry_run: bool) -> None:
+    """Count only settled changes and keep projections distinct from writes."""
+    mode = str(dry_run).lower()
+    sink.get().observe(
+        "registry.sync", elapsed, {"outcome": "success", "dry_run": mode}
+    )
+    totals = {
+        "created": result.repositories_created,
+        "updated": result.repositories_updated,
+        "deactivated": result.repositories_deactivated,
+        "conflicted": len(result.repositories_conflicted),
+        "left_disabled": result.repositories_left_disabled_count,
+    }
+    sink.get().transitions(totals, mode)
+
+
+def _record_failed_sync(
+    estate_key: str,
+    *,
+    dry_run: bool,
+    elapsed: float,
+    error: Exception | asyncio.CancelledError,
+) -> None:
+    """Count one terminal failure without exposing private exception details."""
+    outcome = "cancelled" if isinstance(error, asyncio.CancelledError) else "failure"
+    if isinstance(error, RegistrySyncError):
+        reason = error.reason
+    elif isinstance(error, asyncio.CancelledError):
+        reason = "Sync cancelled"
+    else:
+        reason = f"Unexpected sync failure ({type(error).__name__})"
+    sink.get().observe(
+        "registry.sync", elapsed, {"outcome": outcome, "dry_run": str(dry_run).lower()}
+    )
+    log_sync_failed(
+        estate_key,
+        dry_run=dry_run,
+        duration_seconds=elapsed,
+        reason=reason,
     )
 
 
@@ -127,36 +172,39 @@ async def sync_from_catalogue(
 
     """
     resolved = SyncOptions() if options is None else options
-    started = time.perf_counter()
+    started = resolved.monotonic()
     try:
-        catalogue_repos, estate_id = await _load_catalogue_repositories_or_raise(
-            catalogue_session_factory,
-            estate_key,
-        )
+        with sink.get().span("registry.catalogue"):
+            catalogue_repos, estate_id = await _load_catalogue_repositories_or_raise(
+                catalogue_session_factory,
+                estate_key,
+            )
         plan = _SyncPlan(
             estate_key=estate_key,
             estate_id=estate_id,
             catalogue_repos=catalogue_repos,
         )
-        result = await _sync_catalogue_repositories_or_raise(
-            silver_session_factory,
-            plan,
-            options=resolved,
-        )
-    except RegistrySyncError as exc:
-        # One failure event per run: both raise sites in the helpers above
-        # reach this caller, and the reason they carry is already sanitised.
-        log_sync_failed(
+        with sink.get().span("registry.silver"):
+            result = await _sync_catalogue_repositories_or_raise(
+                silver_session_factory,
+                plan,
+                options=resolved,
+            )
+    except (Exception, asyncio.CancelledError) as exc:
+        # A failed transaction publishes no per-repository transitions.
+        _record_failed_sync(
             estate_key,
             dry_run=resolved.dry_run,
-            duration_seconds=time.perf_counter() - started,
-            reason=exc.reason,
+            elapsed=resolved.monotonic() - started,
+            error=exc,
         )
         raise
+    elapsed = resolved.monotonic() - started
+    _record_totals(result, elapsed, dry_run=resolved.dry_run)
     log_sync_completed(
         result,
         dry_run=resolved.dry_run,
-        duration_seconds=time.perf_counter() - started,
+        duration_seconds=elapsed,
     )
     return result
 

@@ -105,8 +105,9 @@ def log_sync_failed(
     duration_seconds:
         Wall-clock duration until the failure, in seconds.
     reason:
-        The ``RegistrySyncError`` reason. It never carries SQL or driver
-        detail, so it is safe to log as-is.
+        A bounded failure reason. Known sync errors use the sanitized
+        ``RegistrySyncError`` reason; unexpected errors use their class name.
+        Neither form carries SQL or driver detail.
 
     """
     log_error(

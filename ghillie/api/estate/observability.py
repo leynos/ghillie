@@ -1,6 +1,6 @@
 """Metric-style events for the estate HTTP endpoints (D27).
 
-D27 deferred a telemetry platform, not the outcome events themselves. The
+The OTLP instruments complement the existing outcome events. The
 repository's existing convention, established by
 ``ghillie/github/observability.py`` and the D21 mutation records, is to emit
 metrics as structured single-line log events a log aggregator can count. This
@@ -23,11 +23,15 @@ from __future__ import annotations
 import enum
 import http
 import re
+import time
 import typing as typ
 
 from ghillie.logging import get_logger, log_error, log_info, log_warning
+from ghillie.signals import sink
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from falcon.asgi import Request, Response
 
 logger = get_logger(__name__)
@@ -223,6 +227,14 @@ class EstateOutcomeMiddleware:
     Non-estate routes, such as the health probes, are ignored.
     """
 
+    def __init__(self, clock: cabc.Callable[[], float] = time.perf_counter) -> None:
+        """Use one monotonic clock for both request boundaries."""
+        self._clock = clock
+
+    async def process_request(self, req: Request, resp: Response) -> None:
+        """Start timing before authentication and routing."""
+        req.context.estate_started = self._clock()
+
     async def process_response(
         self,
         req: Request,
@@ -248,3 +260,12 @@ class EstateOutcomeMiddleware:
         if operation is None:
             return
         record_http_outcome(operation, resp.status_code)
+        sink.get().observe(
+            "estate.http",
+            self._clock() - req.context.estate_started,
+            {
+                "operation": operation,
+                "outcome": classify_outcome(resp.status_code),
+                "status_class": status_class(resp.status_code),
+            },
+        )

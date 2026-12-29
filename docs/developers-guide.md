@@ -286,6 +286,33 @@ single field and `apply_changes` for all the fields on a row. The importer
 reports changed rows once in `CatalogueImportResult`. A repeat commit SHA is
 skipped only for the same estate.
 
+### Estate and registry telemetry
+
+The application-facing `ghillie.signals.SignalSink` accepts `observe` for a
+count and duration in seconds, `transitions` for successful repository totals,
+and `span` for a named phase. Use `with sink.set(observer)` to substitute a
+recorder within one task. Keep estate keys, URLs, SQL and exception messages
+out of labels and spans.
+
+Hecate groups `ghillie.signals` with application code and `ghillie.telemetry`
+with outbound adapters. The default adapter uses `opentelemetry-api`,
+`opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-http`. Its cached
+`instruments()` builds private providers on first use. If setup fails, the
+adapter closes started workers and logs the error type once before using no-op
+instruments. See
+[collector configuration](users-guide.md#export-estate-and-registry-telemetry).
+These dependencies are bounded to `>=1.35,<2` in `pyproject.toml`; `uv.lock`
+pins the resolved versions. The configuration tests load that example and
+exercise both exporters against a loopback OTLP receiver. The API tests
+exercise imports and syncs with in-memory SDK readers and check terminal logs.
+
+Each scope exposes `.count` and `.duration` (seconds): `ghillie.estate.http`,
+`ghillie.estate.mutation`, and `ghillie.registry.sync`. HTTP dimensions are
+`operation`, `outcome`, and `status_class`; mutation uses `operation` and
+`outcome`; sync uses `outcome` and `dry_run`. `ghillie.registry.repositories`
+counts settled changes with `transition` and `dry_run`. Keep the dimensions
+bounded to those vocabularies.
+
 ## Registry synchronization
 
 Catalogue synchronization projects an estate's catalogue components into the
@@ -685,12 +712,19 @@ registered first in the application's stack so its response hook runs last,
 after the session middleware has settled the final status; Falcon calls that
 hook even when an earlier request hook raised. A request rejected before
 routing, such as an unauthenticated one, is therefore counted against the
-endpoint its path names, matched through the same route shapes. The event
-carries only three bounded labels: the operation (the `EstateManagement` method
-name), the outcome (`succeeded`, `rejected`, or `failed`), and the status class
-(`2xx`, `4xx`, or `5xx`). No estate key, repository name, commit SHA, or error
-string is ever a label. A success logs at INFO, a rejection at WARNING, and a
-failure at ERROR.
+endpoint its path names, matched through the same route shapes.
+
+The request hook starts a monotonic timer. The response hook records the
+elapsed time in `ghillie.estate.http.duration` after the final status is known.
+Storage spans are opened around repository operations by the estate persistence
+wrapper; they carry fixed operation names and mark failures without exception
+text.
+
+The HTTP event carries only three bounded labels: the operation (the
+`EstateManagement` method name), the outcome (`succeeded`, `rejected`, or
+`failed`), and the status class (`2xx`, `4xx`, or `5xx`). No estate key,
+repository name, commit SHA, or error string is ever a label. A success logs at
+INFO, a rejection at WARNING, and a failure at ERROR.
 
 The one-event-per-request rule is a property of the middleware, not of the log
 sink. femtologging writes each record through a bounded queue with an overflow
@@ -872,8 +906,10 @@ recorded was rolled back, and the failure event is the whole record. Never log
 a change at the point the row is written; it could be undone before the
 transaction ends.
 
-Metrics and tracing are not part of this module: the repository has no metrics
-or tracing infrastructure, and issue #219 tracks that remainder.
+The OpenTelemetry adapter in `ghillie/telemetry.py` also exports bounded
+metrics and spans when configured. The in-memory SDK tests in
+`tests/unit/test_estate_telemetry.py` exercise import and sync without a
+collector. Keep credentials, driver messages and catalogue data out of spans.
 
 ## Estate control-plane adapters
 

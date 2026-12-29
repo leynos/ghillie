@@ -12,6 +12,7 @@ middleware wiring, including a request rejected before routing, is covered.
 import dataclasses
 import types
 import typing as typ
+from unittest import mock
 
 import falcon.asgi
 import falcon.testing
@@ -31,6 +32,7 @@ from ghillie.estate.errors import (
     InvalidPaginationError,
     StorageUnavailableError,
 )
+from ghillie.signals import sink
 from tests.helpers.femtologging_capture import capture_femto_logs
 from tests.unit.estate_test_helpers import (
     EmptyEstateManagement,
@@ -239,14 +241,16 @@ async def test_middleware_records_only_estate_routes(
     """
     request = typ.cast(
         "falcon.asgi.Request",
-        types.SimpleNamespace(uri_template=uri_template, path=path),
+        types.SimpleNamespace(
+            uri_template=uri_template, path=path, context=types.SimpleNamespace()
+        ),
     )
     response = typ.cast("falcon.asgi.Response", types.SimpleNamespace(status_code=200))
 
     with capture_femto_logs(_LOGGER_NAME) as logs:
-        await EstateOutcomeMiddleware().process_response(
-            request, response, None, req_succeeded=True
-        )
+        middleware = EstateOutcomeMiddleware()
+        await middleware.process_request(request, response)
+        await middleware.process_response(request, response, None, req_succeeded=True)
         captured = _captured(logs)
 
     if expected_operation is None:
@@ -254,6 +258,32 @@ async def test_middleware_records_only_estate_routes(
         return
     assert len(captured) == 1, captured
     assert _fields(captured[0][1])["operation"] == expected_operation
+
+
+@pytest.mark.asyncio
+async def test_middleware_records_injected_elapsed_seconds() -> None:
+    """The final HTTP outcome measures the exact request interval."""
+    readings = iter((10.0, 10.375))
+    observer = mock.Mock()
+    middleware = EstateOutcomeMiddleware(clock=lambda: next(readings))
+    request = typ.cast(
+        "falcon.asgi.Request",
+        types.SimpleNamespace(
+            uri_template="/estates", path="/estates", context=types.SimpleNamespace()
+        ),
+    )
+    response = typ.cast("falcon.asgi.Response", types.SimpleNamespace(status_code=200))
+    token = sink.set(observer)
+    try:
+        await middleware.process_request(request, response)
+        await middleware.process_response(request, response, None, req_succeeded=True)
+    finally:
+        sink.reset(token)
+    observer.observe.assert_called_once_with(
+        "estate.http",
+        0.375,
+        {"operation": "list_estates", "outcome": "succeeded", "status_class": "2xx"},
+    )
 
 
 def test_each_estate_route_records_its_own_operation() -> None:

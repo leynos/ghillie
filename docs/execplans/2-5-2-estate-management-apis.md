@@ -7,6 +7,10 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (2026-11-21)
 
+Follow-up #219 settles D27 with OpenTelemetry and an environment-configured
+OTLP HTTP collector. It adds metrics and spans alongside the existing D21 and
+D31 records. Earlier deferrals below describe the original delivery.
+
 Follow-up #233 revises EP-M2 and EP-M3 after #217. The HTTP adapter now decodes
 the YAML off the event loop and records any pre-dispatch failure under D21. The
 service receives a validated catalogue and coordinates the `EstateCatalogue` and
