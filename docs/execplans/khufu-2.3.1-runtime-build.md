@@ -674,3 +674,62 @@ server constructor. Document it and repeat lint. The estate import service key
 property stopped during input generation after a 1.07 second draw. The run had
 1,788 passes, nine skips and that single failure. Repeat the property and then
 the suite with the same health checks and one worker.
+
+### Integrated runtime verification
+
+The candidate at `62adde1e588ef9b5da38778b4a39614de2c0b9f2` passed 1,789
+ordinary cases with nine skips, 12 snapshots and two warnings. The estate key
+property passed without a change to health checks. Formatting, type checking,
+lint, Markdown, diagrams and Helm checks passed.
+
+Installed
+[Khufu candidate](https://github.com/leynos/khufu/commit/93e80e50bdf6c058693886cfdcbdbf00115ea37f)
+wheel `b50e7b9f13a7472c7224a2f1e47c0359efba01eacf4cf6e250ea0dba1ea35942`
+matched all 86 package members on CPython 3.14.7. Its supervised warm build of
+the same Ghillie candidate produced image ID
+`3e80a31cd6e586f783ee34f09b3eda21c519cd2cc2d7bbe01def9e6f16339a65` and manifest
+digest
+`sha256:cc08c5a3a5fe67eeb7571bcc3c284594b53062f2e937ea72c953d95de7acb457`. The
+process ran as UID 1000. The native dependency matched the expected hash and no
+build tools were present. Stub health returned HTTP 200. The container, tag and
+image were removed. Receipt SHA-256
+`e484da63c225bbe65c021b24e8ec8fba6b48475f3123d195bef4e69807e5537b`. The image
+still lacks `asyncpg`. Database and report acceptance remain open.
+
+### Review follow-up on late startup responses
+
+[Review of the repaired probe](https://github.com/leynos/ghillie/pull/271#issuecomment-8194703741)
+confirmed the reset and timeout checks. A socket inactivity timeout does not
+limit total header delivery time. A late HTTP 200 must not satisfy the startup
+check. Require an observed success strictly before the monotonic deadline,
+including when a response begins in time but finishes late. Keep the existing
+per-attempt inactivity limit and sleep bound. Bound the whole response read
+without leaving background activity or disturbing a process-wide alarm.
+Preserve ordinary test and in-image behaviour.
+
+- [ ] Demonstrate late success on the old probe. Use a real loopback response
+  with header fragments delivered within each inactivity timeout but over the
+  overall deadline. Require bounded elapsed time and the specific timeout
+  diagnostic. Exercise a refused connection followed by success and persistent
+  refusal. Verify cleanup independently of assertion success.
+- [ ] Check the timestamp when the complete response headers arrive.
+  Prove the tests fail if late success is accepted or refusal retry removed.
+  Keep the shared in-image and ordinary test path. Revert the change if it
+  masks an error, leaks a socket or weakens an earlier assertion.
+- [ ] Repeat the ordinary gates and the warm operator procedure above.
+  Record results before reassessment. Keep cold qualification separate.
+
+```sh
+uv run --locked pytest -q tests/test_runtime_readiness.py tests/test_runtime_image.py
+for gate in fmt check-fmt typecheck lint test markdownlint nixie helm-lint
+do
+    PYTEST_XDIST_AUTO_NUM_WORKERS=1 make "$gate" || exit 1
+done
+```
+
+Review identified a race between expiry and receipt of complete headers. Use a
+scoped timer for the remaining window after sending the request. Interrupt only
+the captured socket and mark expiry before shutdown. Cancel and join the timer
+on every exit. Check the clock independently after receiving headers. Preserve
+unrelated protocol errors. Verify a blocked reader wakes and no timer or server
+thread remains after the test.
