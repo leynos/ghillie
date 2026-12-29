@@ -9,6 +9,8 @@ a rejected probe and normal teardown all have to reap the owned process.
 from __future__ import annotations
 
 import inspect
+import select
+import signal
 import subprocess
 import sys
 import typing as typ
@@ -35,14 +37,52 @@ def test_reject_generic_json() -> None:
         )
 
 
-@pytest.mark.parametrize("stage", ["ready", "startup", "probe"])
+@pytest.mark.parametrize(
+    ("status", "change", "expected"),
+    [
+        (HTTPStatus.OK, {}, True),
+        (HTTPStatus.BAD_GATEWAY, {}, False),
+        (HTTPStatus.OK, {"model": "another-model"}, False),
+    ],
+)
+def test_configured_reply(
+    status: HTTPStatus, change: dict[str, str], *, expected: bool
+) -> None:
+    """Require both the success status and every field of the provider reply."""
+    response = httpx.Response(status, json={**simulator._RESPONSE, **change})
+    with mock.patch.object(httpx, "post", return_value=response):
+        result = simulator._verify_vidaimock_config("http://127.0.0.1")
+    assert result is expected, "Unexpected provider selection"
+
+
+@pytest.mark.parametrize("stage", ["ready", "startup", "probe", "ignore"])
 def test_owned_child_exit(tmp_path: Path, stage: str) -> None:
     """Reap a real sleeping child even when fixture setup fails."""
     startup = TimeoutError if stage == "startup" else None
     child = subprocess.Popen(
-        [sys.executable, "-I", "-c", "import time; time.sleep(30)"]
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import signal, sys, time; "
+            "m = signal.SIG_IGN if sys.stdin.read() == 'ignore' else signal.SIG_DFL; "
+            "signal.signal(signal.SIGTERM, m); "
+            "print('ready', flush=True); time.sleep(30)",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
     )
     try:
+        assert child.stdin is not None, "Missing signal selection channel"
+        with child.stdin as commands:
+            commands.write(stage)
+        # Wait until the child has installed its handler before allowing teardown.
+        assert child.stdout is not None, "Missing readiness channel"
+        with child.stdout as pipe:
+            readable, _, _ = select.select([pipe], [], [], 5)
+            assert readable, "Child readiness timed out"
+            assert pipe.readline() == "ready\n", "Child exited before readiness"
         with (
             mock.patch.object(subprocess, "Popen", return_value=child),
             mock.patch.object(simulator, "_wait_for_server", side_effect=startup),
@@ -51,7 +91,7 @@ def test_owned_child_exit(tmp_path: Path, stage: str) -> None:
             ),
         ):
             server = simulator._serve(sys.executable, tmp_path)
-            if stage == "ready":
+            if stage in {"ready", "ignore"}:
                 with server as url:
                     assert url.startswith("http://127.0.0.1:"), "Expected loopback URL"
                     assert child.poll() is None, "Child exited inside the context"
@@ -59,7 +99,8 @@ def test_owned_child_exit(tmp_path: Path, stage: str) -> None:
                 expected = TimeoutError if startup else RuntimeError
                 with pytest.raises(expected), server:
                     pytest.fail("Failed simulator reached the test")
-        assert child.poll() is not None, "Fixture leaked its subprocess"
+        sent = signal.SIGKILL if stage == "ignore" else signal.SIGTERM
+        assert child.returncode == -sent, "Fixture did not reap the expected signal"
     finally:
         if child.poll() is None:
             child.kill()

@@ -1,6 +1,18 @@
 # Repair the Ghillie simulator witness for Khufu 2.3.1
 
-The review repair passed focused checks. Full requalification remains open.
+The seven local gates passed on tree `5288b7f6` (1,755 passed, nine skipped, 12
+snapshots). Only plan formatting differed at `5411a21a`. The subsequent review
+controls await full requalification.
+
+With `VIDAIMOCK_REQUIRED=1`, SQLite and strict asyncio mode, the fixture,
+OpenAI simulator and report feature suites passed all 20 tests without skips.
+In isolated copies, each of five mutations failed its intended case. Always
+rejecting the configured response, ignoring HTTP status and ignoring a changed
+model each failed one provider check. Killing immediately failed the normal
+exit check. Omitting the fallback kill timed out on the child that ignored
+SIGTERM. The fixture checks the actual exit signal before emergency cleanup.
+The changes use 124 of 150 additional Python lines since `96fc46bc` and 199 net
+Python lines against `61efa55b`.
 
 ## Purpose and observable outcome
 
