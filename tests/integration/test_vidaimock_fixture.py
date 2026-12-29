@@ -1,4 +1,10 @@
-"""Check the simulator fixture independently of the optional binary."""
+"""Check the report simulator fixture without installing VidaiMock.
+
+These controls exercise the integration fixture in conftest.py even when the
+optional simulator tests skip. A generic JSON reply must fail the provider
+probe. A real sleeping child stands in for the server so that startup failure,
+a rejected probe and normal teardown all have to reap the owned process.
+"""
 
 from __future__ import annotations
 
