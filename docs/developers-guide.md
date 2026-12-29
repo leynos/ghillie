@@ -1395,3 +1395,36 @@ change what the lint reports). CI installs the same pinned versions with the
 `install-yaml-lint` action of `leynos/shared-actions` before it runs
 `make lint`. The `YAMLLINT` and `ACTIONLINT` variables name the commands when
 they are not on `PATH`.
+
+## Validate GitHub ingestion with Simulacat
+
+The final steps of [CI](../.github/workflows/ci.yml) pin Simulacat and
+Simulacat Core by commit. Check out those revisions in sibling directories
+before running the contract locally. With Node, Bun and the Ghillie development
+environment available, run the following from the Ghillie root.
+
+```bash
+(cd ../simulacat-core && bun install --frozen-lockfile && make generate build)
+(
+  export PYTHONPATH="$PWD/../simulacat"
+  export GHILLIE_SIMULACAT_CORE="$PWD/../simulacat-core/bin/seeded.cjs"
+  GHILLIE_TEST_DB=sqlite uv run --frozen pytest -q tests/integration/test_simulacat.py
+)
+```
+
+The test starts a loopback listener with synthetic data. It checks page-two
+cursor replay, exact update watermarks for issues, pull requests, commits and
+documentation changes, draft and non-draft pull requests, default-branch
+ancestry against an orphan commit, and documentation path boundaries. A second
+scenario imports two catalogue revisions, syncs the registry, verifies that a
+second poll adds no Bronze rows and confirms that another sync preserves a
+manual opt-out. Both scenarios skip when `GHILLIE_SIMULACAT_CORE` is unset. A
+configured runner that cannot start fails the test.
+
+The bounded Hypothesis tests in
+`tests/unit/test_simulacat_ingestion_properties.py` vary issue counts, page
+sizes, watermarks and replay cursors through the production GraphQL client.
+They also check that repeated ingestion persists each source event once, and
+that catalogue revisions preserve the operator's last ingestion toggle. These
+properties use a fake HTTP transport or isolated SQLite storage, so they run
+without a Simulacat listener.

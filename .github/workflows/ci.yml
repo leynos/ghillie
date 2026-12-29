@@ -111,3 +111,37 @@ jobs:
       - name: Run tests
         if: github.event_name != 'pull_request'
         run: uv run pytest -v -n auto
+
+      - name: Check out the Simulacat Python runner
+        uses: actions/checkout@v7
+        with:
+          repository: leynos/simulacat
+          ref: d4dd8d11534bbcd6547267cbb49342f4d2bb13b2
+          path: .simulation/python
+          persist-credentials: false
+
+      - name: Check out the GitHub GraphQL simulator
+        uses: actions/checkout@v7
+        with:
+          repository: leynos/simulacat-core
+          ref: 10f4a9382ac63b2b1be0bfd30916913b8b9c9cce
+          path: .simulation/core
+          persist-credentials: false
+
+      - name: Set up Node for the seeded listener
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: '24.11.1'
+
+      - name: Build the pinned simulator
+        working-directory: .simulation/core
+        run: |
+          bun install --frozen-lockfile
+          make generate build
+
+      - name: Validate GitHub ingestion on loopback
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.simulation/python
+          GHILLIE_SIMULACAT_CORE: ${{ github.workspace }}/.simulation/core/bin/seeded.cjs
+          GHILLIE_TEST_DB: sqlite
+        run: uv run --frozen pytest -q tests/integration/test_simulacat.py
