@@ -7,12 +7,13 @@ as a subprocess for testing OpenAI-compatible LLM integrations.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
 import time
 import typing as typ
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http import HTTPStatus
 
 import httpx
@@ -43,31 +44,29 @@ _STATUS_RESPONSE_CONTENT = json.dumps(
     }
 )
 
-VIDAIMOCK_CONFIG = f"""\
-providers:
-  - name: openai
-    base_url: /v1
-    endpoints:
-      - path: /chat/completions
-        method: POST
-        response:
-          status: 200
-          body:
-            id: "chatcmpl-mock-ghillie"
-            object: "chat.completion"
-            created: 1700000000
-            model: "gpt-5.1-thinking"
-            choices:
-              - index: 0
-                message:
-                  role: "assistant"
-                  content: {json.dumps(_STATUS_RESPONSE_CONTENT)}
-                finish_reason: "stop"
-            usage:
-              prompt_tokens: 500
-              completion_tokens: 100
-              total_tokens: 600
-"""
+_RESPONSE = {
+    "id": "chatcmpl-mock-ghillie",
+    "object": "chat.completion",
+    "created": 1700000000,
+    "model": "gpt-5.1-thinking",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": _STATUS_RESPONSE_CONTENT},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {"prompt_tokens": 500, "completion_tokens": 100, "total_tokens": 600},
+}
+
+# JSON is valid YAML and preserves the nested assistant content verbatim.
+VIDAIMOCK_CONFIG = json.dumps(
+    {
+        "name": "ghillie",
+        "matcher": "^/v1/chat/completions$",
+        "response_body": json.dumps(_RESPONSE),
+    }
+)
 
 
 def _bind_ephemeral_port() -> int:
@@ -106,7 +105,7 @@ def _wait_for_server(url: str, *, timeout: float = 10.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            response = httpx.get(url, timeout=1.0)
+            response = httpx.get(url, timeout=1.0, trust_env=False)
             if response.status_code == HTTPStatus.OK:
                 return
         except httpx.RequestError:
@@ -127,7 +126,7 @@ def _verify_vidaimock_config(base_url: str) -> bool:
     Returns
     -------
     bool
-        True if VidaiMock returns JSON-parseable content, False if generic.
+        True only for a successful reply with the complete configured body.
 
     """
     try:
@@ -135,20 +134,53 @@ def _verify_vidaimock_config(base_url: str) -> bool:
             f"{base_url}/v1/chat/completions",
             json={"model": "test", "messages": []},
             timeout=5.0,
+            trust_env=False,
         )
-        data = response.json()
-        content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-        # Check if content is JSON (configured) vs generic text
-        json.loads(content)
-    except (
-        httpx.RequestError,
-        json.JSONDecodeError,
-        KeyError,
-        IndexError,
-    ):
+    except httpx.RequestError:
         return False
-    else:
-        return True
+    try:
+        return response.status_code == HTTPStatus.OK and response.json() == _RESPONSE
+    except ValueError:
+        return False
+
+
+@contextmanager
+def _serve(executable: str, config_dir: Path) -> typ.Iterator[str]:
+    """Own the loopback child through readiness, provider checks and teardown."""
+    providers = config_dir / "providers"
+    providers.mkdir(mode=0o700)
+    (providers / "ghillie.yaml").write_text(VIDAIMOCK_CONFIG, encoding="utf-8")
+    port = _bind_ephemeral_port()
+    command = [
+        executable,
+        "--isolated",
+        "--config-dir",
+        str(config_dir),
+        "--host",
+        "127.0.0.1",
+        "--workers",
+        "1",
+        "--port",
+        str(port),
+    ]
+    # The fixture resolves VidaiMock on PATH and supplies fixed options only.
+    proc = subprocess.Popen(  # noqa: S603
+        command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        base_url = f"http://127.0.0.1:{port}"
+        _wait_for_server(f"{base_url}/health", timeout=10)
+        if not _verify_vidaimock_config(base_url) or proc.poll() is not None:
+            msg = "VidaiMock did not serve the configured Ghillie response"
+            raise RuntimeError(msg)
+        yield base_url
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 @pytest.fixture(scope="session")
@@ -169,47 +201,20 @@ def vidaimock_server(
     Raises
     ------
     pytest.skip
-        If VidaiMock binary is not available.
+        If the optional binary is absent. Required runs fail instead.
+    RuntimeError
+        If the installed server does not return the configured response.
     TimeoutError
         If VidaiMock does not become healthy within 10 seconds.
 
     """
-    if shutil.which("vidaimock") is None:
+    executable = shutil.which("vidaimock")
+    if executable is None:
+        if os.getenv("VIDAIMOCK_REQUIRED") == "1":
+            pytest.fail("VidaiMock is required but missing from PATH")
         pytest.skip("VidaiMock binary not found in PATH")
-
-    port = _bind_ephemeral_port()
-    config_dir: Path = tmp_path_factory.mktemp("vidaimock")
-    config_path = config_dir / "config.yaml"
-    config_path.write_text(VIDAIMOCK_CONFIG)
-
-    # S603/S607: Command and args are test fixtures, not user input
-    proc = subprocess.Popen(  # noqa: S603
-        ["vidaimock", "--config", str(config_path), "--port", str(port)],  # noqa: S607
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-
-    try:
-        base_url = f"http://127.0.0.1:{port}"
-        _wait_for_server(f"{base_url}/health", timeout=10)
-
-        # Verify VidaiMock is using our config, not default responses
-        if not _verify_vidaimock_config(base_url):
-            proc.terminate()
-            proc.wait(timeout=5)
-            pytest.skip(
-                "VidaiMock not returning configured responses "
-                "(config loading may not be supported in this version)"
-            )
-
+    with _serve(executable, tmp_path_factory.mktemp("vidaimock")) as base_url:
         yield base_url
-    finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
 
 
 @pytest.fixture

@@ -247,13 +247,20 @@ def then_api_timeout_error(llm_context: LLMIntegrationContext) -> None:
 
 
 @then("the error message indicates a timeout occurred")
-def then_error_indicates_timeout(llm_context: LLMIntegrationContext) -> None:
-    """Verify error message mentions timeout."""
+def then_error_indicates_timeout(
+    llm_context: LLMIntegrationContext,
+    vidaimock_server: str,
+) -> None:
+    """Verify the timeout identifies the attempted chat completion request."""
     error = llm_context.get("error")
-    assert error is not None, "Expected an error but none was raised"
-    assert "timeout" in str(error).lower(), (
-        f"Expected error message to mention 'timeout', got: {error}"
+    assert isinstance(error, OpenAIAPIError), "Expected an API error"
+    cause = error.__cause__
+    assert isinstance(cause, httpx.TimeoutException), "Expected an HTTPX timeout"
+    assert cause.request.method == "POST", "Expected a chat completion POST"
+    assert cause.request.url == httpx.URL(f"{vidaimock_server}/v1/chat/completions"), (
+        "Expected the configured chat completion endpoint"
     )
+    assert str(error) == "OpenAI API request timed out", "Unexpected timeout message"
 
 
 @then("a response shape error is raised")

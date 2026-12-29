@@ -1217,6 +1217,39 @@ make test
 Tests run in parallel using pytest-xdist. The test suite uses py-pglite for
 Postgres semantics when available, falling back to SQLite otherwise.
 
+### Require the OpenAI-compatible simulator
+
+Install VidaiMock 0.5.0 on `PATH` for the five simulator checks. Ordinary
+pytest runs skip these cases if the executable is absent. An installed server
+must serve the configured response. Use this separate gate to reject a missing
+executable, a skipped case or an incomplete collection.
+
+```bash
+(
+  set -eu -o pipefail
+  export GHILLIE_TEST_DB=sqlite
+  report="$(mktemp /tmp/ghillie-vidaimock-XXXXXX.xml)"
+  trap 'unlink "$report"' EXIT
+  VIDAIMOCK_REQUIRED=1 uv run --locked pytest -q -o asyncio_mode=strict \
+    --junitxml="$report" tests/integration/test_openai_vidaimock.py
+  uv run --locked python - "$report" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+cases = ET.parse(sys.argv[1]).findall(".//testcase")
+if len(cases) != 5 or any(case.find("skipped") is not None for case in cases):
+    raise SystemExit("Expected five simulator cases and no skips")
+PY
+)
+```
+
+The session fixture owns a single loopback process and a private provider
+directory. It disables bundled providers with `--isolated`, probes the
+configured completion body and reaps the process even if setup fails. Keep the
+provider local to the integration tests. To check report persistence and event
+coverage separately, run the existing reporting workflow scenarios. These
+simulator checks cover the OpenAI client only.
+
 ### Database backend selection
 
 Force SQLite for faster local iteration:

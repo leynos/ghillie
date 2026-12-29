@@ -1,7 +1,6 @@
 # Repair the Ghillie simulator witness for Khufu 2.3.1
 
-Status: Approved after independent review. No implementation evidence is
-claimed.
+Status: Local qualification passed. Hosted checks and review remain pending.
 
 ## Purpose and observable outcome
 
@@ -61,7 +60,7 @@ real Khufu installation, container, or cluster is part of this test.
 
 ## Tolerances
 
-Limit the correction to four non-plan files and 300 net Python/test lines, with
+Limit the correction to five non-plan files and 300 net Python/test lines, with
 zero dependency, configuration, application-runtime, or product-document
 changes. The ExecPlan is excluded from all source and change-size limits. A
 separate provider package, dependency, global asyncio setting, new report
@@ -161,7 +160,8 @@ or its provider is misconfigured. Parse JUnit output after the run so the
 command also fails on any skip and requires exactly five test cases:
 
 ```sh
-set -eu
+set -eu -o pipefail
+export GHILLIE_TEST_DB=sqlite
 report="$(mktemp /tmp/ghillie-vidaimock-XXXXXX.xml)"
 trap 'unlink "$report"' EXIT
 VIDAIMOCK_REQUIRED=1 uv run --locked pytest -q -o asyncio_mode=strict \
@@ -170,11 +170,9 @@ uv run --locked python - "$report" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
-root = ET.parse(sys.argv[1]).getroot()
-cases = root.findall(".//testcase")
-skipped = root.findall(".//skipped")
-assert len(cases) == 5, f"expected five cases, saw {len(cases)}"
-assert not skipped, f"simulator gate reported {len(skipped)} skipped cases"
+cases = ET.parse(sys.argv[1]).findall(".//testcase")
+if len(cases) != 5 or any(case.find("skipped") is not None for case in cases):
+    raise SystemExit("Expected five simulator cases and no skips")
 PY
 ```
 
@@ -248,3 +246,116 @@ copy and require the strict JUnit gate to fail. The focused command without
 JUnit is diagnostic only. An installed but invalid simulator must fail even in
 ordinary mode. Bound readiness and teardown. Check that the owned child has
 exited after normal operation, startup failure and probe failure.
+
+## Focused implementation evidence
+
+The implementation follows planning commit
+`848ea4dc140dffc8588a922ccee2c67383f9a7c1` on the main revision above. The
+staged Python changes produced tree `363c079b665bbd17a0d62f221d9ba623ea0060d7`
+before documentation updates. Both original simulator files matched Ghillie
+`fcd348bb52c7dd934aeca7973ce43e4a443657ae`. The current Khufu comparison remains
+`6eecf6025eb0183ded9fca90f6e90cb370275320`. Four non-plan files changed,
+including one developer guide, with 62 net Python lines. No product or runtime
+configuration changed.
+
+Before correction, required mode skipped five cases. A generic JSON assistant
+message passed the old probe and failed the new rejection test. Translating
+only the old response into an isolated provider exposed four strict fixture
+errors and one passing test. The five existing async test markers remain. Only
+the async fixture needed `pytest_asyncio.fixture`.
+
+VidaiMock 0.5.0 matched the executable digest above. The provider file SHA-256
+is `7f04711d0179c3ed5dbfdbcc62b73c263d2572d79ab400721a6ac5b57a1a8d76`. The
+session starts one worker with an isolated provider directory and checks the
+entire response before yielding the endpoint. The parsed summary must match the
+exact configured sentence.
+
+Run the required gate above with CPython 3.14.7, `UV_OFFLINE=1`,
+`UV_PYTHON=3.14` and a private `UV_PROJECT_ENVIRONMENT`. The initial run and
+repeat passed five cases without skips. The combined command passed 25 cases,
+including four fixture checks and the 16 unchanged report and status cases.
+
+```sh
+GHILLIE_TEST_DB=sqlite uv run --locked pytest -q -o asyncio_mode=strict \
+  tests/integration/test_openai_vidaimock.py tests/integration/test_vidaimock_fixture.py \
+  tests/features/steps/test_reporting_workflow_steps.py tests/features/steps/test_on_demand_report_steps.py \
+  tests/features/steps/test_status_model_steps.py tests/unit/test_reporting_run_for_repository.py --tb=short
+```
+
+In a private export from `git checkout-index`, repeat the gate after each
+single change and restore the corresponding file before the next change.
+
+- Remove `--isolated` and the `--config-dir` option and value. Ordinary and
+  required runs both failed all five setups on the generic provider.
+- Replace `@pytest_asyncio.fixture` with `@pytest.fixture`. Strict mode failed
+  four setups and passed the independent endpoint case.
+- Use `PATH="$HOME/.local/bin:/usr/bin:/bin"` to hide the simulator. Required
+  mode failed all five setups. Ordinary mode skipped five as intended.
+- Mark the round-trip method skipped. Pytest passed four and skipped one.
+  The JUnit check then exited 1.
+- Change the configured summary from healthy to modified development activity.
+  The endpoint case failed and four others passed.
+- The fixture tests held a real sleeping child and checked its exit before
+  fallback cleanup after normal use, a startup timeout and a rejected probe.
+
+Focused Ruff formatting, Ruff lint, ty and CodeScene delta passed. The
+simulator and SQLite checks do not qualify the installed driver, a deployed
+report operation or any Khufu release. The lead retains the full gates and
+publication steps.
+
+### Timeout assertion correction
+
+Full verification of the simulator witness exposed an unrelated slow first
+Hypothesis draw under concurrent load and a deterministic failure in the
+timeout scenario. The estate key property passed 100 examples under one worker.
+Keep all health checks enabled. The timeout case still failed under one worker
+because it expected the substring `timeout` in the message
+`OpenAI API request timed out`. The client factory test passed.
+
+The lead approves correcting that scenario alongside the simulator witness.
+Keep the client behaviour unchanged. Require the exact message, HTTPX timeout
+cause and POST to the chat completion path. Exercise a connection failure and
+an unrelated client error in isolated copies. Both must fail the repaired
+assertion. Re-run the focused scenarios and full gates with one worker. This
+scenario injects a transport exception before network access. Record it
+separately from actual simulator traffic.
+
+The timeout amendment adds one step file to the original four-file allowance.
+The five non-plan files now total 69 net Python lines. The original assertion
+failed on tree `47a292b3` even with one worker. After the amendment on tree
+`1239a368`, the corrected step checks the exception chain, POST method, exact
+simulator URL and client message. Three independent changes to the transport or
+request in a private export each failed the intended assertion.
+
+- Raising `httpx.ConnectError` failed the cause check.
+- Raising an unrelated API error chained from the same HTTPX timeout failed
+  the message check.
+- Sending the request to `/v1/other` failed the URL check.
+
+After restoring the export, this focused run passed ten cases without skips,
+including five simulator cases and 100 examples within the estate property. The
+Gherkin dependency emitted one deprecation warning. Focused Ruff format, Ruff
+lint and ty passed.
+
+```sh
+GHILLIE_TEST_DB=sqlite PYTEST_XDIST_AUTO_NUM_WORKERS=1 python -m pytest -n auto \
+  -o asyncio_mode=strict --hypothesis-show-statistics -v --tb=short \
+  tests/features/steps/test_llm_integration_steps.py \
+  tests/unit/cli/test_estate_import_commands.py::test_property_the_cli_accepts_exactly_the_service_keys \
+  tests/unit/status/test_openai_errors.py::TestOpenAIAPIError::test_timeout_factory \
+  tests/integration/test_openai_vidaimock.py
+```
+
+Use `PYTEST_XDIST_AUTO_NUM_WORKERS=1 make test` for the full rerun. The focused
+run confirmed that xdist created one worker with this environment.
+
+### Full local qualification on 29 December 2026
+
+All seven local gates passed on tree `531c4445`. With
+`PYTEST_XDIST_AUTO_NUM_WORKERS=1 make test`, 1751 tests passed and nine
+skipped. All five simulator tests ran and passed. Twelve snapshots passed. Two
+warnings came from the Gherkin parser. No health check was disabled. This
+branch uses Ghillie main `61efa55b`. The current Khufu image candidate is
+`e22770b` in leynos/khufu#77. The separate image recipe candidate remains
+`fcd348b` in leynos/ghillie#271. This simulator result does not qualify its
+packaged database driver or establish a real application deployment.

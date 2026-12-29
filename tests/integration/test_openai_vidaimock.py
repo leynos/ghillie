@@ -6,6 +6,7 @@ import datetime as dt
 import typing as typ
 
 import pytest
+import pytest_asyncio
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -86,7 +87,7 @@ def feature_evidence(
 class TestOpenAIStatusModelWithVidaiMock:
     """Integration tests using VidaiMock as the LLM backend."""
 
-    @pytest.fixture
+    @pytest_asyncio.fixture
     async def model(
         self, openai_config_for_vidaimock: OpenAIStatusModelConfig
     ) -> cabc.AsyncIterator[OpenAIStatusModel]:
@@ -160,9 +161,11 @@ class TestOpenAIStatusModelWithVidaiMock:
         )
         model = OpenAIStatusModel(config)
         try:
-            # This should succeed because we're using the VidaiMock endpoint
             result = await model.summarize_repository(feature_evidence)
-            assert result.summary is not None
+            assert result.summary == (
+                "Repository octo/reef shows healthy development activity with "
+                "feature delivery on track."
+            )
         finally:
             await model.aclose()
 
