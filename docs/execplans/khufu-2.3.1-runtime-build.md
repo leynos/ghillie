@@ -760,3 +760,22 @@ All eight sequential gates above exited zero on tree
 operator replay. The suite passed 1,792 tests and 12 snapshots with nine skips
 and two warnings. Cold compilation, database access and report generation
 remain separate qualification steps.
+
+### Response status refactor
+
+CodeScene flagged the complexity of `_ready` on `99bca69c`. Extract only
+response classification and its exception mapping into `_read_status`. Timer
+creation, shutdown, cancellation and joining remain in `_ready`.
+
+On tree `803884350aeeaed288a18b4df05cce78529a6eda`, scoped CodeScene reported
+the complexity issue fixed and a score of 10.00, up from 9.68. Ruff,
+formatting, ty and all 33 focused cases passed. The three mutations above each
+exited 1 again. Restoring the probe passed 13 readiness cases.
+
+All eight gates passed again on tree `40caa108fcdc81061f1fc2bbbaf1dce0a3eafca0`
+with 1,792 tests, nine skips, 12 snapshots and two warnings. The warm offline
+operator test passed one case in 16.33 seconds without skips. Both containers,
+the tag and image
+`4e94d1fc6df4e4246e056200ab0a8f2b9b895e7ea9e9caa828034c439dc81e9b` were absent
+after teardown. The builder remained intact. The receipt SHA-256 was
+`a9d7b4e9e7fe7ee432d918f096f84478cff16a02ba0ef34c9c060f1576d43215`.

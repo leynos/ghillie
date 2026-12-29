@@ -21,6 +21,20 @@ def _loopback(timeout: float) -> contextlib.closing[HTTPConnection]:
     return contextlib.closing(HTTPConnection("127.0.0.1", 8080, timeout=timeout))
 
 
+def _read_status(
+    connection: HTTPConnection, deadline: float, expired: threading.Event
+) -> bool:
+    """Reject late headers and distinguish timer expiry from socket errors."""
+    try:
+        with connection.getresponse() as response:
+            # HTTPResponse may accept EOF as the end of partial headers.
+            return response.status == HTTPStatus.OK and time.monotonic() < deadline
+    except OSError:
+        if not expired.is_set():
+            raise
+        raise TimeoutError from None
+
+
 def _ready(connection: HTTPConnection, deadline: float) -> bool:
     """Interrupt slow headers without changing process-wide signal handlers."""
     stream = connection.sock
@@ -40,13 +54,7 @@ def _ready(connection: HTTPConnection, deadline: float) -> bool:
     timer = threading.Timer(remaining, expire)
     timer.start()
     try:
-        with connection.getresponse() as response:
-            # HTTPResponse may accept EOF as the end of partial headers.
-            return response.status == HTTPStatus.OK and time.monotonic() < deadline
-    except OSError:
-        if not expired.is_set():
-            raise
-        raise TimeoutError from None
+        return _read_status(connection, deadline, expired)
     finally:
         timer.cancel()
         timer.join()
