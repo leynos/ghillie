@@ -535,3 +535,71 @@ skips. It used a disposable copy of the prepared cache and removed its
 container and tag. This proves the injected resets and the healthy image
 separately. No reset was observed on the real in-container path. Ruff, ty and
 CodeScene passed for the operator test. Cold qualification remains open.
+
+## Reviewed amendment for PR 271
+
+The review of head `fcd348bb52c7dd934aeca7973ce43e4a443657ae` found that the
+Dockerfile recipe guards and packaged-image probe do not establish the
+startup-retry contract. The previous `test_startup_reset` was not collected by
+the default suite and exercised an inline probe with mocked HTTP calls rather
+than the readiness loop. The implementation and evidence must be revised before
+this plan can be complete.
+
+### Scope and limits
+
+Use the integrated Ghillie main revision
+`c5ef8f02139440b57bda5f9dcd87271016dcc667` as the implementation base after
+this plan checkpoint is integrated. Verify that exact base and recount the diff
+before implementation. The lead authorizes at most 500 net code and test lines,
+10 changed non-plan files, 130 net documentation lines, and the existing 150
+net configuration lines. These are independent ceilings. Add no dependencies.
+Keep the review repair inside this runtime-build task. Do not add a k3d path or
+change the approved substrate.
+
+### Required implementation and evidence
+
+- Extract or share one standard-library HTTP readiness probe used by both the
+  installed-image check and default-collected tests. Test the same probe at a
+  real loopback socket boundary; do not substitute patched HTTP methods or a
+  duplicate inline script for this contract.
+- Exercise a transient connection reset at both request and response-read
+  phases, followed by a successful HTTP 200 response. Exercise `TimeoutError`
+  in both phases with the same recovery expectation. Assert that the readiness
+  loop retries and then succeeds.
+- Exercise persistent resets and persistent timeouts. Assert failure at the
+  monotonic deadline, a positive bounded attempt count, and the expected
+  failure diagnostic. The tests must fail if the outer retry is removed, if a
+  timeout is not retried, or if persistent failures are reported as success.
+- Add non-200 response controls. Assert that an unacceptable HTTP status does
+  not pass as readiness and that an eventual HTTP 200 is required for success.
+- Keep the recipe mutation tests substantive. Include the Dockerfile in the
+  mutmut sandbox inputs so collection can read it. Each mutation must reach its
+  own assertion and produce its explicit diagnostic. Use `HTTPMethod.GET` and
+  derive the successful status comparison from `HTTPStatus.OK` in the shared
+  probe. Assertion messages must identify the violated image or probe contract.
+- Reconcile the developer and user guide examples with the unique preview tag
+  and cleanup behaviour. Keep the existing k3d material explicitly separate; do
+  not imply that Podman builds are importable by k3d or add another k3d build
+  route.
+- Requalify the warm rootless Podman operator check against the revised exact
+  source and candidate. Record the consumer revision, Khufu candidate or
+  overlay identity, image and manifest digests, commands, assertions, failed
+  attempts, and teardown. Keep the warm result distinct from cold-build
+  qualification and do not claim a cold build unless it actually runs.
+
+### Acceptance and recovery
+
+The reset and timeout tests must run in the default repository test suite and
+must exercise the same standard-library probe used by the installed-image
+check. Negative controls must fail for each omitted retry, deadline, status,
+mutation input, and diagnostic assertion they cover. The warm operator test
+must finish with its owned image and containers removed by verified identity.
+If the exact main base, a required receipt, or the real loopback boundary is
+unavailable, record that evidence as blocked and do not claim acceptance.
+
+After the plan checkpoint is integrated, recount all changed files and net
+lines against `c5ef8f02139440b57bda5f9dcd87271016dcc667`. Run the repository's
+complete gates sequentially, including formatting, format check, typecheck,
+lint, tests, workflow contracts, audit, Markdown, Mermaid, and the applicable
+Helm checks. Record each command and result. This amendment itself is a plan
+checkpoint only; implementation and gate results remain pending.
