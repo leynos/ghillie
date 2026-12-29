@@ -1,6 +1,6 @@
 # Repair the Ghillie simulator witness for Khufu 2.3.1
 
-Status: Local qualification passed. Hosted checks and review remain pending.
+Local qualification and hosted checks passed. Formal review remains open.
 
 ## Purpose and observable outcome
 
@@ -359,3 +359,16 @@ branch uses Ghillie main `61efa55b`. The current Khufu image candidate is
 `e22770b` in leynos/khufu#77. The separate image recipe candidate remains
 `fcd348b` in leynos/ghillie#271. This simulator result does not qualify its
 packaged database driver or establish a real application deployment.
+
+### Hosted verification on 29 December 2026
+
+At `1b02d69fb438041f3a9b41fe678dba480f9ab1aa`, GitHub Actions run 52491199032
+and the hosted CodeScene check passed. The ordinary hosted run skipped the five
+simulator cases and three language model feature scenarios. Its green result
+cannot qualify the simulator. The required local run above exercised all five
+cases. The only difference between the local qualification tree and that commit
+was this plan.
+
+Assessment 8181382694 confirmed the fixture and timeout assertions by
+inspection. Continuous hosted simulator coverage remains open. Any hosted job
+would need a pinned simulator installation and the required gate above.
