@@ -1,4 +1,11 @@
-"""Integration tests for OpenAI status model with VidaiMock."""
+"""Verify the OpenAI status model against the configured VidaiMock provider.
+
+Under strict asyncio mode these tests use the loopback vidaimock_server
+fixture from tests/integration/conftest.py. They check a repository inference
+round trip, the configured status and highlights, StatusModel protocol
+conformance, use of the configured endpoint and parsing of the exact
+simulator summary into a RepositoryStatusResult.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +13,7 @@ import datetime as dt
 import typing as typ
 
 import pytest
+import pytest_asyncio
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -86,7 +94,7 @@ def feature_evidence(
 class TestOpenAIStatusModelWithVidaiMock:
     """Integration tests using VidaiMock as the LLM backend."""
 
-    @pytest.fixture
+    @pytest_asyncio.fixture
     async def model(
         self, openai_config_for_vidaimock: OpenAIStatusModelConfig
     ) -> cabc.AsyncIterator[OpenAIStatusModel]:
@@ -160,9 +168,11 @@ class TestOpenAIStatusModelWithVidaiMock:
         )
         model = OpenAIStatusModel(config)
         try:
-            # This should succeed because we're using the VidaiMock endpoint
             result = await model.summarize_repository(feature_evidence)
-            assert result.summary is not None
+            assert result.summary == (
+                "Repository octo/reef shows healthy development activity with "
+                "feature delivery on track."
+            ), "Summary differs from the configured VidaiMock response"
         finally:
             await model.aclose()
 

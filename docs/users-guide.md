@@ -1331,11 +1331,9 @@ repository root in Bash. Continue only if the build succeeds.
 
 ```bash
 tag="localhost/ghillie:preview-$(cat /proc/sys/kernel/random/uuid)"
-(
-  set -eu
-  if podman image exists "$tag"; then exit 1; else test "$?" -eq 1; fi
-  podman build --tag "$tag" .
-)
+set -eu
+if podman image exists "$tag"; then exit 1; else test "$?" -eq 1; fi
+podman build --tag "$tag" .
 ```
 
 ### Running the container
@@ -1356,7 +1354,7 @@ curl --noproxy '*' -fsS "http://$address/ready"
 
 Expect `{"status": "ok"}` and `{"status": "ready"}` respectively. These probes
 cover health and readiness only. Stop the container and remove the temporary
-tag if it still identifies the image you built.
+tag if it still identifies the built image.
 
 ```bash
 podman stop --time 25 "$container"
@@ -1416,11 +1414,10 @@ readinessProbe:
   periodSeconds: 5
 ```
 
-For local k3d previews, import the image into the cluster:
-
-```bash
-k3d image import ghillie:local -c <cluster-name>
-```
+The preview tag above belongs to the rootless Podman image store. The existing
+local k3d workflow builds its image in Docker's store and imports it as part of
+`make local-k8s-up`; the two stores are separate. Continue with the local k3d
+preview procedure below when using k3d.
 
 ## Local k3d preview environment (Task 1.5.4)
 

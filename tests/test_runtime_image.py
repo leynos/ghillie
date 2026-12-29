@@ -147,5 +147,7 @@ def test_runtime_image_recipe() -> None:
 )
 def test_runtime_image_regression(before: str, after: str, diagnostic: str) -> None:
     """Each regression must trip its own guard."""
-    with pytest.raises(AssertionError, match=diagnostic):
-        _check_stages(_RECIPE.replace(before, after))
+    changed = _RECIPE.replace(before, after)
+    assert changed != _RECIPE, f"Missing mutation input for {diagnostic}"
+    with pytest.raises(AssertionError, match=re.escape(diagnostic)):
+        _check_stages(changed)

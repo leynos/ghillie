@@ -145,6 +145,7 @@ pytest_add_cli_args_test_selection = ["tests/"]
 # relative to the repository root, including docs snapshots, catalogue and
 # chart fixtures, and the Skylos Makefile/workflow/ignore-file contracts.
 also_copy = [
+    "Dockerfile",
     "docs/",
     "examples/",
     "charts/",

@@ -1,11 +1,18 @@
-"""Step definitions for LLM integration feature tests."""
+"""Exercise the report model through the LLM integration feature.
+
+These steps bind tests/features/llm_integration.feature and pass repository
+evidence to the OpenAI-compatible client. The timeout step uses the loopback
+vidaimock_server fixture from tests/integration/conftest.py to identify the
+expected chat-completion POST. An injected transport timeout must surface as
+OpenAIAPIError with an httpx.TimeoutException cause for that exact request.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
 import typing as typ
-from http import HTTPStatus
+from http import HTTPMethod, HTTPStatus
 
 import httpx
 import pytest
@@ -247,13 +254,20 @@ def then_api_timeout_error(llm_context: LLMIntegrationContext) -> None:
 
 
 @then("the error message indicates a timeout occurred")
-def then_error_indicates_timeout(llm_context: LLMIntegrationContext) -> None:
-    """Verify error message mentions timeout."""
+def then_error_indicates_timeout(
+    llm_context: LLMIntegrationContext,
+    vidaimock_server: str,
+) -> None:
+    """Verify the timeout identifies the attempted chat completion request."""
     error = llm_context.get("error")
-    assert error is not None, "Expected an error but none was raised"
-    assert "timeout" in str(error).lower(), (
-        f"Expected error message to mention 'timeout', got: {error}"
+    assert isinstance(error, OpenAIAPIError), "Expected an API error"
+    cause = error.__cause__
+    assert isinstance(cause, httpx.TimeoutException), "Expected an HTTPX timeout"
+    assert cause.request.method == HTTPMethod.POST, "Expected a chat completion POST"
+    assert cause.request.url == httpx.URL(f"{vidaimock_server}/v1/chat/completions"), (
+        "Expected the configured chat completion endpoint"
     )
+    assert str(error) == "OpenAI API request timed out", "Unexpected timeout message"
 
 
 @then("a response shape error is raised")

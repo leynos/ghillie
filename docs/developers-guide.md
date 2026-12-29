@@ -957,11 +957,17 @@ interpreter paths. Copying an application wheel alone leaves the runtime
 installer responsible for fetching the Git dependency.
 
 Run `uv run --locked pytest -q tests/test_runtime_image.py` for recipe checks.
-Use a real rootless build to verify the installed packages. On a managed host,
-prepare native wheels under compiler admission. Warm the build-tools stage
-separately, then mount a private uv cache containing the locked wheels and
-build requirements at `/root/.cache/uv` for an offline build. Never copy a
-shared cache or credentials into the build context.
+The default test suite also exercises the standard-library readiness probe
+against a real loopback server. This is the same probe used inside the image
+check. Its cases cover transient resets and timeouts during request and
+response handling, persistent failures bounded by a monotonic deadline, and
+non-200 responses. To run that behaviour check directly, use
+`uv run --locked pytest -q tests/test_runtime_readiness.py`. Use a real
+rootless build to verify the installed packages. On a managed host, prepare
+native wheels under compiler admission. Warm the build-tools stage separately,
+then mount a private uv cache containing the locked wheels and build
+requirements at `/root/.cache/uv` for an offline build. Never copy a shared
+cache or credentials into the build context.
 
 The explicit operator test on Linux amd64 is required before merging the
 runtime image repair. Attach the sanitized result to the pull request. Set
@@ -972,6 +978,10 @@ the build. It fails if Podman or the prepared cache is unavailable. It checks
 imports, executable paths and forbidden tools, then starts the default command
 with the stub broker and checks loopback health before removing its container
 and tag.
+
+This operator test remains an explicit image qualification. The default suite
+collects the shared probe tests without requiring Podman or a prepared image
+cache.
 
 ```sh
 podman build --target build-tools .
@@ -986,17 +996,15 @@ above are warm. Run this from the repository root in Bash and continue only if
 the build succeeds.
 
 ```bash
+set -eu
 tag="localhost/ghillie:preview-$(cat /proc/sys/kernel/random/uuid)"
-(
-  set -eu
-  if podman image exists "$tag"; then exit 1; else test "$?" -eq 1; fi
-  config=$(mktemp)
-  trap 'unlink "$config"' EXIT
-  printf 'offline = true\n' > "$config"
-  podman build --pull=never --network=none --platform linux/amd64 \
-    --volume "$cache:/root/.cache/uv:Z" \
-    --volume "$config:/etc/uv/uv.toml:ro,Z" --tag "$tag" .
-)
+if podman image exists "$tag"; then exit 1; else test "$?" -eq 1; fi
+config=$(mktemp)
+trap 'unlink "$config"' EXIT
+printf 'offline = true\n' > "$config"
+podman build --pull=never --network=none --platform linux/amd64 \
+  --volume "$cache:/root/.cache/uv:Z" \
+  --volume "$config:/etc/uv/uv.toml:ro,Z" --tag "$tag" .
 ```
 
 Discard the disposable cache copy after the build. Keep the same shell for
@@ -1285,6 +1293,39 @@ make test
 
 Tests run in parallel using pytest-xdist. The test suite uses py-pglite for
 Postgres semantics when available, falling back to SQLite otherwise.
+
+### Require the OpenAI-compatible simulator
+
+Install VidaiMock 0.5.0 on `PATH` for the five simulator checks. Ordinary
+pytest runs skip these cases if the executable is absent. An installed server
+must serve the configured response. Use this separate gate to reject a missing
+executable, a skipped case or an incomplete collection.
+
+```bash
+(
+  set -eu -o pipefail
+  export GHILLIE_TEST_DB=sqlite
+  report="$(mktemp /tmp/ghillie-vidaimock-XXXXXX.xml)"
+  trap 'unlink "$report"' EXIT
+  VIDAIMOCK_REQUIRED=1 uv run --locked pytest -q -o asyncio_mode=strict \
+    --junitxml="$report" tests/integration/test_openai_vidaimock.py
+  uv run --locked python - "$report" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+cases = ET.parse(sys.argv[1]).findall(".//testcase")
+if len(cases) != 5 or any(case.find("skipped") is not None for case in cases):
+    raise SystemExit("Expected five simulator cases and no skips")
+PY
+)
+```
+
+The session fixture owns a single loopback process and a private provider
+directory. It disables bundled providers with `--isolated`, probes the
+configured completion body and reaps the process even if setup fails. Keep the
+provider local to the integration tests. To check report persistence and event
+coverage separately, run the existing reporting workflow scenarios. These
+simulator checks cover the OpenAI client only.
 
 ### Database backend selection
 

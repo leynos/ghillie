@@ -7,7 +7,6 @@ separate from ordinary collection, which has no private image cache.
 
 import os
 import shutil
-import time
 import uuid
 from pathlib import Path
 
@@ -18,21 +17,14 @@ _ROOT = Path(__file__).resolve().parents[2]
 _PROBE = """
 import shutil, sys
 import ghillie, femtologging
-assert sys.prefix == '/app/.venv'
-assert shutil.which('ghillie') == '/app/.venv/bin/ghillie'
-assert shutil.which('ghillie-entrypoint') == '/usr/local/bin/ghillie-entrypoint'
+assert sys.prefix == '/app/.venv', 'Expected the packaged virtual environment'
+assert shutil.which('ghillie') == '/app/.venv/bin/ghillie', 'Wrong ghillie executable'
+entrypoint = shutil.which('ghillie-entrypoint')
+assert entrypoint == '/usr/local/bin/ghillie-entrypoint', 'Wrong entrypoint path'
 for name in ('git', 'cargo', 'rustc', 'rustup', 'gcc', 'clang', 'cc', 'uv'):
     assert shutil.which(name) is None, f'forbidden tool: {name}'
 """
-_HEALTH = """
-import http.client
-connection = http.client.HTTPConnection('127.0.0.1', 8080, timeout=2)
-try:
-    connection.request('GET', '/health')
-    print(connection.getresponse().status)
-except (ConnectionRefusedError, ConnectionResetError):
-    raise SystemExit(0)
-"""
+_HEALTH = (_ROOT / "tests/runtime_readiness.py").read_text(encoding="utf-8")
 
 
 def _podman(*args: str) -> str:
@@ -56,12 +48,7 @@ def _check_server(identity: str) -> None:
         identity,
     )
     try:
-        until = time.monotonic() + 20
-        while time.monotonic() < until:
-            if _podman("exec", container, "python", "-I", "-c", _HEALTH) == "200":
-                return
-            time.sleep(0.5)
-        pytest.fail("Ghillie did not serve HTTP 200 on /health")
+        _podman("exec", container, "python", "-I", "-c", _HEALTH)
     finally:
         _podman("stop", "--time", "25", container)
         _podman("rm", container)
@@ -70,10 +57,16 @@ def _check_server(identity: str) -> None:
 @pytest.mark.e2e
 @pytest.mark.timeout(300)
 def test_packaged_image(tmp_path: Path) -> None:
-    """Run the image from the reviewed checkout without a registry fallback."""
+    """Verify warm offline build, runtime tools and actual loopback readiness.
+
+    Default tests force reset, timeout and status faults separately. This
+    operator run does not require the packaged server to exhibit any fault
+    and cannot establish cold installation or application database readiness.
+    """
     if not shutil.which("podman"):
         pytest.fail("This explicit gate requires rootless Podman")
-    assert _podman("info", "--format", "{{.Host.Security.Rootless}}") == "true"
+    rootless = _podman("info", "--format", "{{.Host.Security.Rootless}}")
+    assert rootless == "true", "The packaged image check requires rootless Podman"
     cache = Path(os.environ["GHILLIE_IMAGE_UV_CACHE"]).resolve(strict=True)
     assert (cache / "CACHEDIR.TAG").is_file(), "Expected an isolated uv cache"
     assert cache != (Path.home() / ".cache/uv").resolve(), "Refuse the shared cache"
@@ -112,26 +105,6 @@ def test_packaged_image(tmp_path: Path) -> None:
         )
         _check_server(identity)
     finally:
-        assert _podman("image", "inspect", "--format", "{{.Id}}", tag) == identity
+        tagged = _podman("image", "inspect", "--format", "{{.Id}}", tag)
+        assert tagged == identity, "Refuse to remove a tag reassigned to another image"
         _podman("image", "rm", "--no-prune", tag)
-
-
-@pytest.mark.e2e
-@pytest.mark.parametrize("phase", ["request", "getresponse"])
-def test_startup_reset(phase: str) -> None:
-    """A reset must ask the caller to retry without emitting a healthy status."""
-    reset = f"""
-import sys
-from unittest.mock import patch
-def fail(*args):
-    print("reset", file=sys.stderr)
-    raise ConnectionResetError
-patch('http.client.HTTPConnection.request').start()
-patch('http.client.HTTPConnection.{phase}', side_effect=fail).start()
-"""
-    status, stdout, stderr = local["python"]["-I", "-c", reset + _HEALTH].run(
-        retcode=None
-    )
-    assert stderr == "reset\n"
-    assert status == 0
-    assert stdout == ""

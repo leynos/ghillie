@@ -5,8 +5,10 @@ This ExecPlan is a living document. Keep `Constraints`, `Tolerances`, `Risks`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan`
 current.
 
-Status: IN PROGRESS. The warm operator test and installation controls passed.
-Renew repository gates after the review edits. Cold qualification remains open.
+Status: IN PROGRESS. The revised loopback and recipe controls passed. Repeat
+the warm operator test and repository gates for this revision. Earlier warm
+results apply only to their recorded candidates. Cold qualification remains
+open.
 
 Branch: `khufu-2.3.1-runtime-build`
 
@@ -603,3 +605,72 @@ complete gates sequentially, including formatting, format check, typecheck,
 lint, tests, workflow contracts, audit, Markdown, Mermaid, and the applicable
 Helm checks. Record each command and result. This amendment itself is a plan
 checkpoint only; implementation and gate results remain pending.
+
+### Review repair and focused evidence
+
+The merge of `c5ef8f02139440b57bda5f9dcd87271016dcc667` into `a8008bc5`
+preserves the independent simulator changes. Before the review repair, the
+delta against that main revision included 288 Python lines across two files.
+After the repair, the same comparison covers nine non-plan files. It adds 453
+net Python lines, 77 net guide and design lines and one configuration line in
+`pyproject.toml`. The Dockerfile removes eight net lines.
+
+The operator check passes the complete `tests/runtime_readiness.py` source to
+the isolated container interpreter. The default tests exercise that module with
+unmodified HTTP methods. Linux loopback sockets reset before the request or
+after receipt of its headers. Filling the listener queue stalls connection
+during the request. Withholding a reply stalls the response read. Each fault
+must raise its own socket exception, then permit a new request to succeed. HTTP
+503 exercises status handling separately. Persistent cases require a bounded
+positive retry count, elapsed deadline and precise failure message.
+
+The new module initially failed collection. With only reset handling in place,
+all four timeout cases failed. Adding timeout handling restored them. The
+following command passed 30 cases with no skips, failures or errors in the
+JUnit report. The explicit operator command collected one case without
+executing an image build.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_runtime_image.py tests/test_runtime_readiness.py --tb=line
+.venv/bin/python -m pytest --collect-only -q tests/e2e/runtime_image.py
+```
+
+The leased `271runtime.KnzB85Lw/controls.py` ran individual mutations against a
+private export. Removing the loop failed five transient cases. Removing timeout
+or reset handling failed four cases each. Treating deadline expiry as success
+failed five cases. Accepting HTTP 503 failed both status cases. Shortening the
+deadline and changing the failure diagnostic each failed the selected
+persistent reset case. The first log matcher expected a generic regular
+expression error. Pytest displayed the changed message directly. Matching that
+evidence and repeating the controls confirmed the failure.
+
+Copying the configured mutmut assets without the Dockerfile caused a collection
+error at the missing file. Including it passed all 20 recipe cases. Removing a
+mutation input and substituting an incorrect expected diagnostic each failed
+one case with the other 19 passing. This verifies sandbox inputs without
+claiming a full mutation campaign. Scoped Ruff, ty, Pyright with the project
+interpreter and CodeScene checks passed. The four Python modules each scored
+10. Repository gates remain pending.
+
+### Offline image recheck
+
+On exported tree `f6efa71b3d07ecca2648c4a4ffab0b64127a2da2`, the private warm
+cache contained the locked CPython 3.14 wheel with SHA-256
+`6d4cac119a07111d7c2918a9a3a8d7747338bd5b91e1d1798cac4b400eacb3aa`. With the
+cache variable set, the operator ran
+`uv run --offline --locked --no-sync pytest -q -m e2e tests/e2e/runtime_image.py`.
+One test passed with no skips. Rootless Podman used no build network or pulls.
+Image `512815b5864489044960ee0e498736f4a3b1de639aa66ab8aa6a80baf43297a3` passed
+the virtual environment, import, entry point and absent build tool checks. With
+the broker stub, loopback health returned HTTP 200. Both containers, the test
+tag and the image were removed. The builder remained. Cold compilation,
+database access and report generation remain unqualified.
+
+### Review gate recovery
+
+Tree `b0d8577d` passed type checking after the locked dependency build.
+Formatting corrected two documents. Interrogate found an undocumented test
+server constructor. Document it and repeat lint. The estate import service key
+property stopped during input generation after a 1.07 second draw. The run had
+1,788 passes, nine skips and that single failure. Repeat the property and then
+the suite with the same health checks and one worker.
