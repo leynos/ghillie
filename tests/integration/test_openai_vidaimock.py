@@ -1,4 +1,9 @@
-"""Integration tests for OpenAI status model with VidaiMock."""
+"""Verify the OpenAI status model against the configured VidaiMock provider.
+
+The integration fixture supplies a loopback endpoint for real client requests.
+These tests pass repository evidence through the model and check the returned
+report, including the exact summary selected by the simulator configuration.
+"""
 
 from __future__ import annotations
 
@@ -165,7 +170,7 @@ class TestOpenAIStatusModelWithVidaiMock:
             assert result.summary == (
                 "Repository octo/reef shows healthy development activity with "
                 "feature delivery on track."
-            )
+            ), "Summary differs from the configured VidaiMock response"
         finally:
             await model.aclose()
 

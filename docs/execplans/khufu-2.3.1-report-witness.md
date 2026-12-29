@@ -1,6 +1,6 @@
 # Repair the Ghillie simulator witness for Khufu 2.3.1
 
-Local qualification and hosted checks passed. Formal review remains open.
+The review repair passed focused checks. Full requalification remains open.
 
 ## Purpose and observable outcome
 
@@ -372,3 +372,36 @@ was this plan.
 Assessment 8181382694 confirmed the fixture and timeout assertions by
 inspection. Continuous hosted simulator coverage remains open. Any hosted job
 would need a pinned simulator installation and the required gate above.
+
+### Review follow-up for 6543902859
+
+The lead approved up to 150 additional net Python lines within the four test
+modules and existing five-file limit. Exercise both missing-binary policies
+without starting a child. Verify that a failed graceful shutdown forces a kill
+and a second bounded wait, and that an exited child cannot lend credibility to
+a successful probe. Retain all exact timeout and summary assertions. Check each
+new control by removing the corresponding guard in an isolated export.
+
+The repair adds 83 net Python lines against `96fc46bc` across four existing
+test files. HTTP method and status comparisons use standard library enums.
+Assertion messages identify the expected response, endpoint and child state.
+Three module docstrings now describe the provider and feature boundaries.
+
+On CPython 3.14, the required simulator command above passed five cases and the
+JUnit check confirmed zero skips, failures or errors. The following selection
+passed 27 cases with one Gherkin deprecation warning.
+
+```sh
+GHILLIE_TEST_DB=sqlite VIDAIMOCK_REQUIRED=1 uv run --locked pytest -q -o asyncio_mode=strict \
+  tests/integration/test_vidaimock_fixture.py tests/features/steps/test_llm_integration_steps.py \
+  tests/features/steps/test_reporting_workflow_steps.py tests/features/steps/test_on_demand_report_steps.py \
+  tests/features/steps/test_status_model_steps.py tests/unit/test_reporting_run_for_repository.py --tb=short
+```
+
+In a separate export run the eight fixture tests after each single change to
+`tests/integration/conftest.py`. Forcing optional behaviour failed the required
+case. Forcing required behaviour failed the optional case. The tests catch both
+pytest outcomes before checking their types so a regression cannot skip the
+assertion. Removing the exited-child check failed two cases. Removing the
+forced kill or the second wait separately failed the shutdown case. Scoped
+Ruff, ty and CodeScene checks passed.

@@ -1,11 +1,17 @@
-"""Step definitions for LLM integration feature tests."""
+"""Exercise the report model through the LLM integration feature.
+
+These steps supply repository evidence to the OpenAI-compatible client and
+check its responses against the loopback VidaiMock fixture. The timeout
+scenario injects a transport failure and checks the attempted request and
+the exception chain without waiting for a real network timeout.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
 import typing as typ
-from http import HTTPStatus
+from http import HTTPMethod, HTTPStatus
 
 import httpx
 import pytest
@@ -256,7 +262,7 @@ def then_error_indicates_timeout(
     assert isinstance(error, OpenAIAPIError), "Expected an API error"
     cause = error.__cause__
     assert isinstance(cause, httpx.TimeoutException), "Expected an HTTPX timeout"
-    assert cause.request.method == "POST", "Expected a chat completion POST"
+    assert cause.request.method == HTTPMethod.POST, "Expected a chat completion POST"
     assert cause.request.url == httpx.URL(f"{vidaimock_server}/v1/chat/completions"), (
         "Expected the configured chat completion endpoint"
     )
