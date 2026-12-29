@@ -1277,6 +1277,9 @@ guarantee isolated temporary tables.
 
 ### Worker qualification measurements
 
+See the [shared Phlump qualification](phlump-qualification.md) for the common
+revision, client constraints and adoption order.
+
 On a shared Linux host with 32 logical CPUs, Python 3.14.10 and Node 26.13.0,
 the following runs used CPU affinity 0–15. The baseline was Ghillie `b3b937b1`.
 The shared-worker runs pinned Phlump
