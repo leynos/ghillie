@@ -2215,3 +2215,10 @@ production image includes asyncpg for SQLAlchemy URLs starting with
 and the required `deterministic-report` check. The health and readiness probes
 alone cannot establish report behaviour. The contract is available for
 discovery and chart rendering while platform qualification is pending.
+
+The [packaged image check](developers-guide.md) verifies that an isolated
+server returns an `on_track` report for a recent feature commit using the
+`mock-v1` model. A server without database configuration returns HTTP 404 for
+the same report request even when its health probe succeeds. This scenario uses
+a disposable SQLite database and leaves live PostgreSQL validation to the
+shared platform suite.

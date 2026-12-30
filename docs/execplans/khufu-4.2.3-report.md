@@ -116,3 +116,30 @@ khufu/adapters/private_files.py, preserving profile semantics and the same
 typed refusal categories. Parameterize the target name and staging prefix.
 Repeat all profile tests alongside report exports. Use the existing diagnostic
 serializer in future log and feedback work.
+
+### Revision of 30 December 2026
+
+The original health-only image
+`3e11037a2815dbc331b7c37ed8a919856177ba176a9bf4db84b73faefe5cc38a` passed
+readiness and failed the new report assertion with 404 instead of 200. The
+isolated event writer initially lacked the Report relationship. A separate
+in-memory run reproduced that mapper error. Importing the gold model in the
+isolated process registers the relationship before ingestion.
+
+Run the new metadata controls with the existing three behavioural scenarios.
+
+```sh
+uv run --locked pytest -q tests/test_runtime_report.py tests/features/steps/test_on_demand_report_steps.py
+```
+
+All ten passed. The rootless image test passed in 46.10 seconds against
+`337aabc778f1b962c0bff95a1064286e4045bfb7ac4bcd2da1fb97592516282a`. The two
+independent default entrypoints returned 200 and 404 respectively for the
+report request. Podman removed both containers and the image. The test
+exercised the actual mock backend and SQLite bootstrap. CNPG integration
+remains outstanding. The ordinary repository gates follow.
+
+After splitting the report identifier assertions for Ruff, the same operator
+gate passed in 38.03 seconds against the formatted test and image
+`7b6a445eaf0634d019b97b91683f93d366dca432ad977cc59e77540813e1adcb`. Podman
+confirmed image removal. The full gate sequence restarts here.

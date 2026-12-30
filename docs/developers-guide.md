@@ -978,8 +978,14 @@ the build. It fails if Podman or the prepared cache is unavailable. It checks
 imports, executable paths and forbidden tools. It also constructs a SQLAlchemy
 asynchronous PostgreSQL engine without opening a connection and verifies the
 driver comes from the packaged environment. Probe exit 42 identifies a missing
-asyncpg module. The test then starts the default command with the stub broker
-and checks loopback health before removing its container and tag.
+asyncpg module. The test then runs the default command twice in independent
+containers. Both use the stub broker and pass loopback health. The reporting
+profile creates a disposable SQLite database, selects the mock backend and
+ingests one recent feature commit from the on-demand report fixture. The
+image's own transformer must process that event. A report POST must return HTTP
+200, the seeded repository, the expected status and model and a report
+identifier. The health-only server must return HTTP 404 for the same POST. The
+test removes both containers, including the database, and its image tag.
 
 This operator test remains an explicit image qualification. The default suite
 collects the shared probe tests without requiring Podman or a prepared image
