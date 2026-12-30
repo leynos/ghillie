@@ -2198,3 +2198,19 @@ The service accepts two session factories: one for catalogue storage, and one
 for Silver/Gold storage. In typical deployments, both point to the same
 database engine, but separate session factories allow future database
 separation without code changes.
+
+## Previewing the Khufu contract
+
+The root `.khufu.toml` describes the local Ghillie image, chart and database
+binding. It targets the draft Khufu discovery schema. The separate
+`charts/ghillie/values.khufu.yaml` disables catch-all ingress. Khufu supplies
+the local image and sets `secrets.existingSecretName` to an application Secret.
+The chart imports its keys through `envFrom`. A root-level `existingSecretName`
+setting leaves the workload without that reference.
+
+The Secret must provide `GHILLIE_DATABASE_URL` using the
+`postgresql-asyncpg-uri` codec. Do not put credentials in the contract. Full
+validation requires the runtime driver, a configured report backend and the
+required `deterministic-report` check. The health and readiness probes alone
+cannot establish report behaviour. The contract is available for discovery and
+chart rendering while platform qualification is pending.
