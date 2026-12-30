@@ -1,0 +1,43 @@
+schema_version = 1
+application = "ghillie"
+
+[image]
+context = "."
+dockerfile = "Dockerfile"
+
+[chart]
+path = "charts/ghillie"
+values = ["charts/ghillie/values.khufu.yaml"]
+
+[chart.bindings]
+image_repository = "image.repository"
+image_tag = "image.tag"
+image_pull_policy = "image.pullPolicy"
+application_secret = "secrets.existingSecretName"
+
+[services.postgres]
+database = "ghillie"
+owner = "ghillie"
+instances = 1
+storage = "1Gi"
+
+[environment.GHILLIE_DATABASE_URL]
+source = "postgres.application-uri"
+codec = "postgresql-asyncpg-uri"
+
+[health]
+live = "/health"
+ready = "/ready"
+
+[checks]
+functional = ["deterministic-report"]
+
+[checks.declarations.deterministic-report]
+category = "functional"
+dependencies = []
+executor = "job"
+deadline_seconds = 90
+required = true
+result_schema = "json-v1"
+artefacts = ["report"]
+secret_refs = ["GHILLIE_DATABASE_URL"]

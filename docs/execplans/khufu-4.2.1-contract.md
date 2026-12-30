@@ -103,3 +103,23 @@ Keep the wrong-path control specific to Helm's response to unknown keys.
 ## Outcomes & retrospective
 
 Awaiting the implementation and candidate evidence.
+
+### Revision of 30 December 2026
+
+The approved fixture from Khufu PR 94 already declares a required
+`deterministic-report` job. Retain that requirement and change only the values
+path. The default uv interpreter selected a free-threaded Python 3.15 build.
+While its dependencies queued, the predecessor's locked CPython 3.14.7
+environment ran the test function directly with the checkout root. It failed
+with FileNotFoundError before the contract, then passed both real Helm renders
+with the contract.
+
+The isolated Python 3.14 installation from the PR 94 Git archive used wheel
+SHA-256 `becd10512f8444779bcb6edbcb36f734cc32ed24c650e67da594e3736c4e5d5c`.
+Discovery verified the imported module originated in the environment, the
+nested Secret, key, codec, health routes and required functional check. The
+platform and runtime obligations remain open.
+
+The initial uv run failed before tests because the PyO3 version in Granian does
+not support Python 3.15. Use `UV_PYTHON=3.14` for every uv and Make command.
+The failure is independent of the missing-file control above.
