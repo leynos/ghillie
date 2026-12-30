@@ -975,9 +975,11 @@ runtime image repair. Attach the sanitized result to the pull request. Set
 built under admission and no native build backend available. Keep the shared
 cache untouched. The test enables uv offline mode and disables networking for
 the build. It fails if Podman or the prepared cache is unavailable. It checks
-imports, executable paths and forbidden tools, then starts the default command
-with the stub broker and checks loopback health before removing its container
-and tag.
+imports, executable paths and forbidden tools. It also constructs a SQLAlchemy
+asynchronous PostgreSQL engine without opening a connection and verifies the
+driver comes from the packaged environment. Probe exit 42 identifies a missing
+asyncpg module. The test then starts the default command with the stub broker
+and checks loopback health before removing its container and tag.
 
 This operator test remains an explicit image qualification. The default suite
 collects the shared probe tests without requiring Podman or a prepared image
