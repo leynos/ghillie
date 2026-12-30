@@ -189,6 +189,7 @@ version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
+    { name = "asyncpg" },
     { name = "cyclopts" },
     { name = "dramatiq" },
     { name = "falcon" },
@@ -202,7 +203,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "asyncpg" },
     { name = "cmd-mox" },
     { name = "hecate" },
     { name = "hypothesis" },
@@ -224,6 +224,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
+    { name = "asyncpg", specifier = ">=0.20.0,<1.0" },
     { name = "cyclopts", specifier = ">=4.25.2,<5" },
     { name = "dramatiq", specifier = ">=2.2.0" },
     { name = "falcon", specifier = ">=4.3.1,<5.0.0" },
@@ -237,7 +238,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "asyncpg", specifier = ">=0.20.0,<1.0" },
     { name = "cmd-mox", specifier = ">=0.2,<1" },
     { name = "hecate", git = "https://github.com/leynos/hecate?rev=46f8c8798e7a80a3a1ab5a13c2a000a4423ffc12" },
     { name = "hypothesis", specifier = ">=6.156.6,<7" },

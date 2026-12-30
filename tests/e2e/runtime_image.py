@@ -15,12 +15,27 @@ from plumbum import local
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PROBE = """
-import shutil, sys
+import asyncio, shutil, sys
+from pathlib import Path
+from sqlalchemy.ext.asyncio import create_async_engine
 import ghillie, femtologging
 assert sys.prefix == '/app/.venv', 'Expected the packaged virtual environment'
 assert shutil.which('ghillie') == '/app/.venv/bin/ghillie', 'Wrong ghillie executable'
 entrypoint = shutil.which('ghillie-entrypoint')
 assert entrypoint == '/usr/local/bin/ghillie-entrypoint', 'Wrong entrypoint path'
+try:
+    engine = create_async_engine('postgresql+asyncpg://localhost/ghillie')
+except ModuleNotFoundError as error:
+    if error.name == 'asyncpg':
+        raise SystemExit(42) from error
+    raise
+try:
+    assert engine.dialect.name == 'postgresql'
+    assert engine.dialect.driver == 'asyncpg' and engine.dialect.is_async
+    driver = engine.dialect.dbapi.asyncpg
+    assert Path(driver.__file__).resolve().is_relative_to(sys.prefix)
+finally:
+    asyncio.run(engine.dispose())
 for name in ('git', 'cargo', 'rustc', 'rustup', 'gcc', 'clang', 'cc', 'uv'):
     assert shutil.which(name) is None, f'forbidden tool: {name}'
 """

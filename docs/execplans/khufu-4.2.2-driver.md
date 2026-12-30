@@ -106,3 +106,20 @@ metadata. Use the real image with no network to avoid host contamination.
 ## Outcomes & retrospective
 
 Awaiting the image controls. Live database and report evidence stay separate.
+
+### Revision of 30 December 2026
+
+Before promotion the metadata test failed while 20 recipe checks passed. The
+original production image
+`4e3704bf78d432e30f5ad7f0578082b047914db28990aeeadd2cc3b89e97f9f5` returned 42,
+reserved for ModuleNotFoundError naming asyncpg. The lock diff only moves the
+dependency and its unchanged bounds.
+
+After promotion all 21 cases passed. The isolated Podman operator test passed
+without skips in 45.78 seconds using image
+`f21e491edc2c71c97105d8250472cdf204d4b155bea0b06085f32b8ce3fe4741`. Podman
+recorded both image removals. The warm cache used the locked FemtoLogging wheel
+with SHA-256
+`6d4cac119a07111d7c2918a9a3a8d7747338bd5b91e1d1798cac4b400eacb3aa`. The engine
+loaded asyncpg 0.31.0. No database connection was attempted. Repository gates
+remain outstanding.

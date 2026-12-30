@@ -2209,8 +2209,9 @@ The chart imports its keys through `envFrom`. A root-level `existingSecretName`
 setting leaves the workload without that reference.
 
 The Secret must provide `GHILLIE_DATABASE_URL` using the
-`postgresql-asyncpg-uri` codec. Do not put credentials in the contract. Full
-validation requires the runtime driver, a configured report backend and the
-required `deterministic-report` check. The health and readiness probes alone
-cannot establish report behaviour. The contract is available for discovery and
-chart rendering while platform qualification is pending.
+`postgresql-asyncpg-uri` codec. Do not put credentials in the contract. The
+production image includes asyncpg for SQLAlchemy URLs starting with
+`postgresql+asyncpg://`. Full validation requires a configured report backend
+and the required `deterministic-report` check. The health and readiness probes
+alone cannot establish report behaviour. The contract is available for
+discovery and chart rendering while platform qualification is pending.

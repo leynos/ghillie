@@ -6,9 +6,11 @@ probe documented in the developer guide.
 
 import re
 import shlex
+from importlib.metadata import requires
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 _RECIPE = (Path(__file__).parents[1] / "Dockerfile").read_text(encoding="utf-8")
 
@@ -151,3 +153,11 @@ def test_runtime_image_regression(before: str, after: str, diagnostic: str) -> N
     assert changed != _RECIPE, f"Missing mutation input for {diagnostic}"
     with pytest.raises(AssertionError, match=re.escape(diagnostic)):
         _check_stages(changed)
+
+
+def test_runtime_driver_dependency() -> None:
+    """A driver installed only by development extras cannot serve reports."""
+    requirements = [Requirement(item) for item in requires("ghillie") or ()]
+    assert any(
+        item.name == "asyncpg" and item.marker is None for item in requirements
+    ), "Missing direct asyncpg runtime dependency"
