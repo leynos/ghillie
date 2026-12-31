@@ -96,6 +96,7 @@ the configuration rather than changing generated entries by hand.
 
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/) for dependency management
+- Rootless Podman (for the runtime image build and operator test)
 - Docker (for k3d local previews)
 - Helm 3.x (for chart development and testing)
 - Node.js (optional, for py-pglite Postgres tests)
@@ -938,6 +939,82 @@ charts/ghillie/
     configmap.yaml        # Non-sensitive environment visibility
     NOTES.txt             # Post-install instructions
 ```
+
+### Building the runtime environment
+
+Use rootless Podman for both building and running the image in this procedure.
+The existing `docker-build` and `docker-run` Make targets remain Docker-only.
+Their image store is separate from the rootless Podman store.
+
+The root Dockerfile uses a pinned Python image for both build and runtime. The
+build-tools stage supplies Git, uv, Perl and a C toolchain. The builder takes
+Rust 1.93.1 from a digest-pinned image for the edition 2024 FemtoLogging crate
+and uses Perl and Make for vendored OpenSSL. Refresh Debian package pins with
+the base image when repository versions change. The builder runs
+`uv sync --locked --no-editable --no-dev`. Keep the virtual environment at
+`/app/.venv` in both stages because generated console scripts use absolute
+interpreter paths. Copying an application wheel alone leaves the runtime
+installer responsible for fetching the Git dependency.
+
+Run `uv run --locked pytest -q tests/test_runtime_image.py` for recipe checks.
+The default test suite also exercises the standard-library readiness probe
+against a real loopback server. This is the same probe used inside the image
+check. Its cases cover transient resets and timeouts during request and
+response handling, persistent failures bounded by a monotonic deadline, and
+non-200 responses. To run that behaviour check directly, use
+`uv run --locked pytest -q tests/test_runtime_readiness.py`. Use a real
+rootless build to verify the installed packages. On a managed host, prepare
+native wheels under compiler admission. Warm the build-tools stage separately,
+then mount a private uv cache containing the locked wheels and build
+requirements at `/root/.cache/uv` for an offline build. Never copy a shared
+cache or credentials into the build context.
+
+The explicit operator test on Linux amd64 is required before merging the
+runtime image repair. Attach the sanitized result to the pull request. Set
+`cache` to a private, disposable uv cache with the locked native wheel already
+built under admission and no native build backend available. Keep the shared
+cache untouched. The test enables uv offline mode and disables networking for
+the build. It fails if Podman or the prepared cache is unavailable. It checks
+imports, executable paths and forbidden tools, then starts the default command
+with the stub broker and checks loopback health before removing its container
+and tag.
+
+This operator test remains an explicit image qualification. The default suite
+collects the shared probe tests without requiring Podman or a prepared image
+cache.
+
+```sh
+podman build --target build-tools .
+podman build --target rust-tools .
+GHILLIE_IMAGE_UV_CACHE="$cache" uv run --offline --locked pytest -q -m e2e tests/e2e/runtime_image.py
+```
+
+The operator test removes its tag. To keep a runnable image on a managed host,
+use a fresh disposable copy of the prepared cache described above. Set `cache`
+to its absolute path outside the build context. Ensure the two tool stages
+above are warm. Run this from the repository root in Bash and continue only if
+the build succeeds.
+
+```bash
+set -eu
+tag="localhost/ghillie:preview-$(cat /proc/sys/kernel/random/uuid)"
+if podman image exists "$tag"; then exit 1; else test "$?" -eq 1; fi
+config=$(mktemp)
+trap 'unlink "$config"' EXIT
+printf 'offline = true\n' > "$config"
+podman build --pull=never --network=none --platform linux/amd64 \
+  --volume "$cache:/root/.cache/uv:Z" \
+  --volume "$config:/etc/uv/uv.toml:ro,Z" --tag "$tag" .
+```
+
+Discard the disposable cache copy after the build. Keep the same shell for
+[the local packaging check](users-guide.md#running-the-container), which uses
+`$tag` and removes the tag after checking ownership.
+
+Check the installed FemtoLogging direct URL metadata against the Git revision in
+`uv.lock`. Verify that Git, Cargo, rustc and C compilers are absent. A warm
+build establishes packaging with the supplied cache. Record a cold build
+separately before claiming an empty-cache installation.
 
 ### Installing for local k3d development
 

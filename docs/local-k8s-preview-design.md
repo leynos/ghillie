@@ -104,17 +104,16 @@ via the chart values.
 
 ### Build strategy
 
-Use a multi-stage Dockerfile that builds a wheel and installs it into a slim
-runtime image. The runtime should use a non-root user when feasible, and the
-image should expose a clear entrypoint for running Ghillie.
+The root Dockerfile installs the locked production environment in a builder.
+The pinned Python base and absolute path `/app/.venv` are identical across the
+installation and runtime stages. Only the builder needs Git, uv and the native
+toolchain for FemtoLogging. The final image runs as UID 1000.
 
 ### Runtime entrypoints
 
-Ghillie does not yet expose a long-running HTTP service in the repository. The
-design assumes the implementation will provide a dedicated runtime entrypoint
-module (for example, `ghillie.runtime`) that can run the ingestion worker,
-transform worker, or a combined service profile. The chart must allow `command`
-and `args` overrides so entrypoints can evolve without changing the chart.
+The image starts `ghillie-entrypoint` with `python -m ghillie.runtime`. The
+runtime serves HTTP on port 8080 by default. Keep chart support for command and
+argument overrides independent of the packaging check.
 
 ### Image tagging
 
@@ -478,23 +477,12 @@ spec:
     {{- toYaml .Values.secrets.externalSecret.data | nindent 4 }}
 ```
 
-### Dockerfile sketch
+### Image verification
 
-```dockerfile
-FROM python:3.12-slim AS build
-WORKDIR /build
-RUN pip install --upgrade pip
-COPY pyproject.toml README.md /build/
-COPY ghillie /build/ghillie
-RUN pip wheel --wheel-dir /wheels .
-
-FROM python:3.12-slim
-WORKDIR /app
-RUN pip install --no-cache-dir /wheels/*.whl
-COPY docker/entrypoint.sh /usr/local/bin/ghillie-entrypoint
-ENTRYPOINT ["ghillie-entrypoint"]
-CMD ["python", "-m", "ghillie.runtime"]
-```
+Use the
+[runtime build procedure](developers-guide.md#building-the-runtime-environment)
+to check the actual Dockerfile and exercise its default command. A successful
+health response establishes process startup only.
 
 ### Local k3d script sketch
 

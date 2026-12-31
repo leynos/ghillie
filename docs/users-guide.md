@@ -1313,39 +1313,52 @@ Granian, with health endpoints for Kubernetes probes.
 
 ### Building the image
 
-Build the image locally using the provided Makefile target:
+Build and run with rootless Podman so both commands use the same local image
+store. The Docker-only Make targets use a different store.
+
+The build installs Ghillie and its locked runtime dependencies in a virtual
+environment while Git is available. The final Python 3.14 slim image runs as a
+non-root user and receives the installed environment without the build tools.
+
+A cold build compiles FemtoLogging in the builder. On hosts with managed
+compiler admission, follow the
+[prepared wheel procedure](developers-guide.md#building-the-runtime-environment)
+including the final offline build. Continue at “Running the container” in the
+same shell.
+
+Only where native container builds are permitted, run this alternative from the
+repository root in Bash. Continue only if the build succeeds.
 
 ```bash
-make docker-build
-```
-
-This produces an image tagged `ghillie:local` using a multi-stage build. The
-build stage creates a wheel from the source, and the runtime stage installs it
-into a minimal Python 3.14 slim image with a non-root user.
-
-Alternatively, build directly with Docker:
-
-```bash
-docker build -t ghillie:local .
+tag="localhost/ghillie:preview-$(cat /proc/sys/kernel/random/uuid)"
+set -eu
+if podman image exists "$tag"; then exit 1; else test "$?" -eq 1; fi
+podman build --tag "$tag" .
 ```
 
 ### Running the container
 
-Run the container locally to verify the build:
+For a local packaging check, permit the stub broker explicitly. Keep this
+setting out of production. Both build procedures set `tag`. Record the image
+identity before starting Granian on a free loopback port. The port can reset
+connections during startup, so retry the health request.
 
 ```bash
-docker run --rm -p 8080:8080 ghillie:local
+iid=$(podman image inspect --format '{{.Id}}' "$tag")
+container=$(podman run --pull=never --detach --rm -e GHILLIE_ALLOW_STUB_BROKER=1 \
+  -p 127.0.0.1::8080 "$tag")
+address=$(podman port "$container" 8080/tcp)
+curl --noproxy '*' -fsS --retry 10 --retry-all-errors --retry-delay 1 "http://$address/health"
+curl --noproxy '*' -fsS "http://$address/ready"
 ```
 
-The container starts the Granian server and logs a startup message. Verify the
-health endpoints:
+Expect `{"status": "ok"}` and `{"status": "ready"}` respectively. These probes
+cover health and readiness only. Stop the container and remove the temporary
+tag if it still identifies the built image.
 
 ```bash
-curl http://localhost:8080/health
-# Returns: {"status": "ok"}
-
-curl http://localhost:8080/ready
-# Returns: {"status": "ready"}
+podman stop --time 25 "$container"
+test "$(podman image inspect --format '{{.Id}}' "$tag")" = "$iid" && podman image rm --no-prune "$tag"
 ```
 
 ### Environment variables
@@ -1401,11 +1414,10 @@ readinessProbe:
   periodSeconds: 5
 ```
 
-For local k3d previews, import the image into the cluster:
-
-```bash
-k3d image import ghillie:local -c <cluster-name>
-```
+The preview tag above belongs to the rootless Podman image store. The existing
+local k3d workflow builds its image in Docker's store and imports it as part of
+`make local-k8s-up`; the two stores are separate. Continue with the local k3d
+preview procedure below when using k3d.
 
 ## Local k3d preview environment (Task 1.5.4)
 
