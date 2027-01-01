@@ -42,6 +42,7 @@ extend-ignore-re = [
     "JSONB: PostgreSQL’s Secret Weapon for Flexible Data Modeling",
     "\\b(?:background|theme)_color\\b",
     "\\b(?:carousel|dropdown|footer|indicator|items|navbar|toast)-center\\b",
+    "\\b(NO|FORCE)_COLOR\\b",
     "\\bAppFactory<Ser\\b",
     "\\bartifact-(?:name|server-path)\\b",
     "\\bcolor-(?:mix|contrast)\\b",
