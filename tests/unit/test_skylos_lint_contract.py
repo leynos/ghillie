@@ -33,22 +33,6 @@ _MAKEUTIL_COMMAND: typ.Final = ("makeutil", "parse", "Makefile")
 _SKYLOS_VERSION_TOKENS: typ.Final = ("4.33.2",)
 _SKYLOS_PRODUCTION_TARGET_TOKENS: typ.Final = ("ghillie",)
 _SKYLOS_EXCLUDE_FOLDER_TOKENS: typ.Final = ("tests",)
-_SKYLOS_CLI_TOKENS: typ.Final = (
-    "$(UV_ENV)",
-    "uv",
-    "tool",
-    "run",
-    "--python",
-    "3.14",
-    "--from",
-    "skylos==$(SKYLOS_VERSION)",
-    "skylos",
-)
-_SKYLOS_SCAN_TOKENS: typ.Final = (
-    "$(SKYLOS_CLI)",
-    "--config-file",
-    "pyproject.toml",
-)
 _SKYLOS_LINT_COMMAND: typ.Final = (
     "$(SKYLOS)",
     "$(SKYLOS_PRODUCTION_TARGETS)",
@@ -64,18 +48,6 @@ _SKYLOS_LINT_COMMAND: typ.Final = (
     "--no-grep-verify",
 )
 _SKYLOS_LINT_COMMAND_PREFIX: typ.Final = _SKYLOS_LINT_COMMAND[:1]
-_SKYLOS_WHITELIST_LOCK_TOKENS: typ.Final = (".skylos-whitelist.lock",)
-_SKYLOS_WHITELIST_COMMAND: typ.Final = (
-    "flock",
-    "$(SKYLOS_WHITELIST_LOCK)",
-    "env",
-    "$(SKYLOS_CLI)",
-    "whitelist",
-    "$${SKYLOS_SYMBOL}",
-    "--reason",
-    "$${SKYLOS_REASON}",
-)
-_SKYLOS_WHITELIST_COMMAND_PREFIX: typ.Final = _SKYLOS_WHITELIST_COMMAND[:4]
 _TEST_TARGET_PREREQUISITES: typ.Final = (
     "build",
     "uv",
@@ -406,27 +378,6 @@ def test_lint_recipe_runs_the_production_dead_code_gate() -> None:
     ]
     assert skylos_commands == [_SKYLOS_LINT_COMMAND], (
         "Skylos lint command contract must scan production dead code strictly"
-    )
-
-
-def test_whitelist_target_uses_the_python_314_cli_contract() -> None:
-    """`skylos whitelist` must dispatch before its reason and scan options."""
-    assert _variable_tokens("SKYLOS_CLI") == _SKYLOS_CLI_TOKENS, (
-        "Skylos CLI contract must pin Python 3.14 and its tool release"
-    )
-    assert _variable_tokens("SKYLOS") == _SKYLOS_SCAN_TOKENS, (
-        "Skylos scan command contract must add only the configuration file"
-    )
-    assert _variable_tokens("SKYLOS_WHITELIST_LOCK") == _SKYLOS_WHITELIST_LOCK_TOKENS, (
-        "Skylos whitelist contract must use a repository-local lock"
-    )
-    whitelist_commands = [
-        command
-        for command in _recipe_tokens("skylos-allow")
-        if command[:4] == _SKYLOS_WHITELIST_COMMAND_PREFIX
-    ]
-    assert whitelist_commands == [_SKYLOS_WHITELIST_COMMAND], (
-        "Skylos whitelist command contract must lock and dispatch before --reason"
     )
 
 

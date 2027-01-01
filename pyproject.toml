@@ -54,6 +54,8 @@ dev = [
 ]
 
 [tool.ruff]
+# Vendored byte for byte; its digest is audited, so Ruff must not touch it.
+extend-exclude = ["scripts/uv_gate.py"]
 line-length = 88
 target-version = "py314"
 
@@ -151,6 +153,7 @@ also_copy = [
     "Makefile",
     ".github/workflows/",
     ".gitignore",
+    "scripts/uv_gate.py",
 ]
 
 [tool.pytest.ini_options]

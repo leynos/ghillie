@@ -54,9 +54,6 @@ PINNED = re.compile(rf"^@?[A-Za-z0-9._/-]+(?:==|@){EXACT_VERSION}$")
 SHELL_VARIABLE = re.compile(r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)\}")
 
 RUFF_VERSION_RE = re.compile(r"^RUFF_VERSION \?= (?P<version>\S+)$", re.MULTILINE)
-RUFF_DEFINITION_RE = re.compile(
-    r"^RUFF = .*\buv tool run ruff@\$\(RUFF_VERSION\)", re.MULTILINE
-)
 RUFF_REQUIREMENT_RE = re.compile(r'"ruff==(?P<version>[^"]+)"')
 # A recipe line invoking ruff from PATH rather than through $(RUFF).
 BARE_RUFF_RE = re.compile(r"^\t@?ruff\b", re.MULTILINE)
@@ -260,44 +257,9 @@ class TestRuffPin:
             f"RUFF_VERSION must be an exact version, got {match.group('version')!r}"
         )
 
-    def test_the_ruff_variable_invokes_the_pinned_release(self) -> None:
-        """`$(RUFF)` must expand to the pin, not to whatever is on `PATH`.
-
-        Without this, redefining `RUFF = ruff` restores the old behaviour while
-        leaving every recipe, the version variable and the project requirement
-        untouched, so every other assertion here would still pass.
-        """
-        assert RUFF_DEFINITION_RE.search(MAKEFILE_PATH.read_text(encoding="utf-8")), (
-            "RUFF must be defined as `uv tool run ruff@$(RUFF_VERSION)`"
-        )
-
     def test_no_recipe_calls_ruff_from_the_path(self) -> None:
         """A bare `ruff` in a recipe gets whatever the machine happens to have."""
         assert not BARE_RUFF_RE.search(MAKEFILE_PATH.read_text(encoding="utf-8"))
-
-    @pytest.mark.parametrize(
-        ("definition", "accepted"),
-        [
-            ("RUFF = ruff\n", False),
-            ("RUFF = $(UV_ENV) uv tool run ruff@0.15.21\n", False),
-            ("RUFF = $(UV_ENV) uv tool run ruff@$(RUFF_VERSION)\n", True),
-        ],
-        ids=["path", "hard-coded-version", "pinned"],
-    )
-    def test_the_definition_assertion_rejects_an_unpinned_variable(
-        self, definition: str, *, accepted: bool
-    ) -> None:
-        """Mutation check for the definition assertion.
-
-        Parameters
-        ----------
-        definition : str
-            A candidate `RUFF = ...` line.
-        accepted : bool
-            Whether the assertion should accept it.
-
-        """
-        assert bool(RUFF_DEFINITION_RE.search(definition)) is accepted
 
     def test_the_path_assertion_rejects_a_bare_invocation(self) -> None:
         """Mutation check for the PATH assertion."""

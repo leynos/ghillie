@@ -10,31 +10,37 @@ MDTABLEFIX_RULES = --wrap --renumber --breaks --ellipsis --fences
 NIXIE ?= nixie
 TOOLS = $(MDLINT) uv makeutil
 VENV_TOOLS = pytest
-UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
 SKYLOS_VERSION = 4.33.2
 # Skylos parses source using its own Python AST, so Python 3.14 prevents
 # phantom dead-code findings from newer syntax older tool runtimes cannot parse.
-SKYLOS_CLI = $(UV_ENV) uv tool run --python 3.14 --from 'skylos==$(SKYLOS_VERSION)' skylos
+SKYLOS_CLI = $(UV_GATE) tool --python 3.14 --from 'skylos==$(SKYLOS_VERSION)' -- skylos
 SKYLOS = $(SKYLOS_CLI) --config-file pyproject.toml
 SKYLOS_PRODUCTION_TARGETS ?= ghillie
 SKYLOS_EXCLUDE_FOLDERS ?= tests
 SKYLOS_WHITELIST_LOCK ?= .skylos-whitelist.lock
 
+# Every uv call goes through the vendored helper, which cleans the environment,
+# uses the global uv cache, runs offline first and goes online at most once. See
+# https://github.com/leynos/shared-actions/tree/main/uv_gate for the contract.
+# Called directly: typos-config-builder at a release tag, which the spelling
+# baseline requires.
+UV_GATE ?= python3 scripts/uv_gate.py
 UV ?= uv
+# The helper finds uv on PATH, so a caller's UV=/path/to/uv is honoured by putting
+# that uv's directory first on PATH for every recipe.
+export PATH := $(if $(findstring /,$(UV)),$(patsubst %/,%,$(dir $(UV))):)$(PATH)
 # The CV-005 CodeScene contracts live in shared-actions and run from a full
 # commit, so a fix is a pin bump. `.github/cv005.toml` holds this repository's
 # only parameters.
 CV005_CONTRACTS_REF ?= 88977798a5c3bae1549afb99642529488c665276
-CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
-	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
-	cv005-contracts
+CV005_CONTRACTS = $(UV_GATE) tool --python 3.13 --from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' -- cv005-contracts
 
 
 # One pinned ruff for every gate. An unpinned `uv tool install ruff` in CI is
 # what turned main red: it followed upstream into a release that formats Python
 # inside Markdown fences, against a tree formatted by an older one.
 RUFF_VERSION ?= 0.15.21
-RUFF = $(UV_ENV) uv tool run ruff@$(RUFF_VERSION)
+RUFF = $(UV_GATE) tool --from ruff@$(RUFF_VERSION) -- ruff
 
 # Interrogate scans each target recursively, subject to its default exclusions
 # (check a new file against the verbose report). Add a new Python directory to
@@ -45,13 +51,16 @@ INTERROGATE_TARGETS ?= ghillie scripts tests
 # Level 2 prints a MISSED row per undocumented definition, which the
 # `interrogate` target fails on: the rounded percentage alone passes a lone gap.
 INTERROGATE_FLAGS ?= -vv --no-color --ext pyi --fail-under 100
-INTERROGATE = $(UV_ENV) uv tool run --python 3.14 --from 'interrogate==$(INTERROGATE_VERSION)' interrogate
+INTERROGATE = $(UV_GATE) tool --python 3.14 --from 'interrogate==$(INTERROGATE_VERSION)' -- interrogate
 
-.PHONY: help all clean build build-release check-architecture lint interrogate fmt check-fmt \
+.PHONY: prepare help all clean build build-release check-architecture lint interrogate fmt check-fmt \
         markdownlint nixie test typecheck helm-lint helm-test \
         docker-build docker-run spelling \
         skylos-allow \
         $(TOOLS) $(VENV_TOOLS) test-workflow-contracts
+
+prepare: ## Install the locked development environment, offline first
+	$(UV_GATE) prepare --group dev
 
 .DEFAULT_GOAL := all
 
@@ -60,11 +69,7 @@ test-workflow-contracts: ## Check the CV-005 CodeScene workflow contracts
 
 all: build check-fmt lint typecheck test spelling test-workflow-contracts
 
-.venv: pyproject.toml
-	$(UV_ENV) uv venv --clear
-
-build: uv .venv ## Build virtual-env and install deps
-	$(UV_ENV) uv sync --group dev
+build: uv prepare ## Build virtual-env and install deps
 
 build-release: ## Build artefacts (sdist & wheel)
 	python -m build --sdist --wheel
@@ -83,7 +88,7 @@ define ensure_tool
 endef
 
 define ensure_tool_venv
-	@$(UV_ENV) uv run which $(1) >/dev/null 2>&1 || { \
+	@$(UV_GATE) run -- which $(1) >/dev/null 2>&1 || { \
 	  printf "Error: '%s' is required in the virtualenv, but is not installed\n" "$(1)" >&2; \
 	  exit 1; \
 	}
@@ -97,7 +102,7 @@ endif
 
 ifneq ($(strip $(VENV_TOOLS)),)
 .PHONY: $(VENV_TOOLS)
-$(VENV_TOOLS): ## Verify required CLI tools in venv
+$(VENV_TOOLS): prepare ## Verify required CLI tools in venv
 	$(call ensure_tool_venv,$@)
 endif
 
@@ -112,7 +117,7 @@ check-fmt: uv ## Verify formatting
 	$(MDTABLEFIX) --check $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
 check-architecture: build ## Run hexagonal architecture import checks
-	$(UV_ENV) uv run scripts/check_architecture.py
+	$(UV_GATE) run -- python scripts/check_architecture.py
 
 interrogate: ## Enforce complete Python docstring coverage
 	@report="$$($(INTERROGATE) $(INTERROGATE_FLAGS) $(INTERROGATE_TARGETS))"; \
@@ -144,14 +149,14 @@ skylos-allow: ## Document one named Skylos exception, not an entry point
 	flock "$(SKYLOS_WHITELIST_LOCK)" env $(SKYLOS_CLI) whitelist "$${SKYLOS_SYMBOL}" --reason "$${SKYLOS_REASON}"
 
 typecheck: build ## Run typechecking
-	$(UV_ENV) uv run ty --version
-	$(UV_ENV) uv run ty check
+	$(UV_GATE) run -- ty --version
+	$(UV_GATE) run -- ty check
 
 markdownlint: spelling $(MDLINT) ## Lint Markdown files and enforce spelling
 	$(MDLINT) '**/*.md'
 
 TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.4
-TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
+TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
 
@@ -163,7 +168,7 @@ nixie: ## Validate Mermaid diagrams
 	$(NIXIE) --no-sandbox
 
 test: build uv makeutil $(VENV_TOOLS) test-workflow-contracts ## Run tests
-	$(UV_ENV) uv run pytest -v -n auto
+	$(UV_GATE) run -- pytest -v -n auto
 
 helm-lint: ## Lint the Helm chart
 	@if ! command -v helm >/dev/null 2>&1; then \
@@ -178,7 +183,7 @@ helm-lint: ## Lint the Helm chart
 	helm lint charts/ghillie
 
 helm-test: build $(VENV_TOOLS) ## Run Helm chart tests
-	$(UV_ENV) uv run pytest tests/helm -v
+	$(UV_GATE) run -- pytest tests/helm -v
 
 docker-build: ## Build Docker image
 	docker build -t ghillie:local .
@@ -193,16 +198,16 @@ docker-run: docker-build ## Run Docker container locally
 .PHONY: local-k8s-up local-k8s-down local-k8s-status local-k8s-logs
 
 local-k8s-up: ## Create local k3d preview environment
-	$(UV_ENV) uv run scripts/local_k8s.py up
+	$(UV_GATE) script -- scripts/local_k8s.py up
 
 local-k8s-down: ## Delete local k3d preview environment
-	$(UV_ENV) uv run scripts/local_k8s.py down
+	$(UV_GATE) script -- scripts/local_k8s.py down
 
 local-k8s-status: ## Show local preview environment status
-	$(UV_ENV) uv run scripts/local_k8s.py status
+	$(UV_GATE) script -- scripts/local_k8s.py status
 
 local-k8s-logs: ## Tail logs from local preview environment
-	$(UV_ENV) uv run scripts/local_k8s.py logs --follow
+	$(UV_GATE) script -- scripts/local_k8s.py logs --follow
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | \
